@@ -116,6 +116,9 @@ const VIEWS = REGION_ID === 'europe'
      ['lfpg-3', 'LFPG', 3], ['eddf-12', 'EDDF', 12], ['etar-8', 'ETAR', 8], ['etar-40', 'ETAR', 40], ['lezg-15', 'LEZG', 15]]
   : [['all', null, 3000], ['rksi-300', 'RKSI', 300], ['rksi-40', 'RKSI', 40], ['rksi-8', 'RKSI', 8], ['rksi-2', 'RKSI', 2],
      ['rjtt-5', 'RJTT', 5], ['rkjk-12', 'RKJK', 12], ['rjnk-60', 'RJNK', 60]];
+// v0.8.1 (map names): --only=<ICAO:mpp,...> draws just those views (named icao-mpp) and gives each name box drawn
+const ONLY = (args.find((a) => a.startsWith('--only=')) || '').slice(7);
+if (ONLY) VIEWS.splice(0, VIEWS.length, ...ONLY.split(',').map((s) => { const [i, m] = s.split(':'); return [i.toLowerCase() + '-' + m, i, Number(m)]; }));
 
 // a flight: on the ground at the first airport of the views, to the region's default destination
 const plan = REGION.defaultPlan;
@@ -145,6 +148,8 @@ for (const [name, icao, mpp] of VIEWS) {
   // what was drawn, counted: the taxi route's line, the taxiways' name boxes, the stands' numbers (their casing)
   const rec = { sha, calls, taxiLine: log.filter((l) => l === 'strokeStyle=#ff7a3d').length,
     names: log.filter((l) => l.startsWith('strokeRect(')).length, holds: log.filter((l) => l === 'strokeStyle=#ffd23a').length };
+  if (ONLY) rec.boxes = log.filter((l) => l.startsWith('strokeRect(')).map((l) => l.slice(11, -1).split(',').map(Number));
+  if (ONLY && map._devLabelBoxes) rec.labels = map._devLabelBoxes();   // v0.8.1 (map labels): the trees that have it
   if (WANT_MS) rec.ms = Math.round(map._devDrawMs(10) * 100) / 100;
   out.views[name] = rec;
 }
@@ -169,5 +174,4 @@ if (TIPS) {
   const a = map._devScreen(x, y), b = map._devScreen(x + 100, y);
   out.closestPxPerM = (b[0] - a[0]) / 100;
 }
-process.stdout.write(JSON.stringify(out) + '\n');
-process.exit(0);
+process.stdout.write(JSON.stringify(out) + '\n', () => process.exit(0));   // (v0.8.1: exit once written; a pipe cut it at 64 KB)

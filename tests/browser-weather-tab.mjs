@@ -101,7 +101,8 @@ try {
   await page.fill(field('shear.ftAgl'), '600');
   await page.fill(field('tempC'), '-5');
   await page.fill(field('qnh'), '998');
-  check((await metar()).includes('OVC008') && (await metar()).includes('M05') && (await metar()).includes('Q998') && (await metar()).includes('WS ALL RWY'), 'all in the METAR: ' + await metar());
+  // (v0.8.1: the QNH group is always four digits, Q0998, as a real METAR's and weather-presets.js's metarOf: the old 'Q998' was the test's slip.)
+  check((await metar()).includes('OVC008') && (await metar()).includes('M05') && (await metar()).includes('Q0998') && (await metar()).includes('WS ALL RWY'), 'all in the METAR: ' + await metar());
   await page.click(`${W} [data-a="apply"]`);
   const d = await last();
   check(d.preset === 'custom' && d.runway === 'ice' && d.precip.kind === 'snow' && d.precip.rate === 0.85 && d.lightning === 0.8 && d.clouds[0].okta === 8 && d.shear.kt === 20 && d.microbursts.length === 1 && d.tempC === -5 && d.qnh === 998, 'Apply carries every kind of field');

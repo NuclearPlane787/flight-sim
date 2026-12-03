@@ -4,6 +4,37 @@ What each update added and changed, newest first. Dates are in KST. Each commit 
 
 <!-- Agents: add new versions here, newest first, in the same style. -->
 
+## v0.8.1 · 2026-12-02 · Update 7's patches: the landing card, the windscreen, taxi routes, cities at night, the map, and failures' loose ends
+
+Update 8's second version: the patches Update 7 left, and the small things v0.8.0 left.
+
+- **The landing card is solid.** The engine display no longer shows through behind the score.
+- **The A321's windscreen frame has a clean edge.** In the Cockpit view its top edge was a ragged sawtooth, worst with the nose up; it is now one smooth line. (`?cockpit81=0` brings back the old look.)
+- **Taxi routes:**
+  - **After a pushback the route starts ahead of the nose** at a dozen more stands (Jeju 6, Cheongju 6L, Vladivostok 4, Hamburg 01A, Manchester 2, Toulouse E10, Marseille 5B, Lisbon 108 and others). Where a stand's route ran down a short stub and straight back, the tug now turns your nose the way you'll taxi.
+  - **Taxiing in no longer ends with a U-turn just short of the stand** at 43 more airports: the route leads to the start of the stand's lead-in line.
+  - **The navigation display stops drawing the taxi route** once you line up on the runway, and once you reach your stand.
+  - **Gimhae's sixteen gates have jet bridges:** its two passenger terminals are in the airport's data at last.
+- **Weather:** a rewind now brings back the weather front as it was at that moment. Before, setting the front moving, then stopping it and rewinding left the front where it had stopped. Saves carry the front's recent changes. The Weather window no longer covers the bottom of the PFD at any window size.
+- **Cities at night:**
+  - **Bridges' lamps stand on the deck,** and where a road is a tunnel there are none: the lines of lamps that ran out over Tokyo Bay where the Aqua-Line goes under it are gone, and its bridge half is lit.
+  - **The motorways between the cities are lit,** more faintly, with traffic on them, instead of ending at the edge of town.
+  - **Side streets no longer cover whole districts in an even grid of dots:** some are dark, some sparsely lit, each at its own brightness, more of them dark in the suburbs.
+  - **Car lights are brighter and bigger,** easy to tell from the streetlights from 3,000 ft, and the traffic no longer restarts along a motorway.
+  - (`?bridges81=0`, `?rural81=0`, `?cars81=0`, `?mesh81=0` each bring back the old look.)
+- **The map:**
+  - **Haneda, Frankfurt and the other big airports are no longer buried under taxiway names.** Zoomed out, the map writes only the main taxiways and adds more as you zoom in; the names keep clear of each other. (`?mapnames81=0`)
+  - **Runway names and "15 NM FINAL" no longer print over other labels:** where two parallels' names would collide, one shows until you zoom in; your destination runway's name always shows. (`?maplabels81=0`)
+- **The looks:** Barcelona's harbour and the Llobregat's mouth are drawn as the sea's water (the dark, lake-coloured basin with a straight edge on the approach to 24R is gone; other harbours and canals right at the coast, such as Tokyo's Shibaura, take the sea's colour too; `?harbour81=0`). From around 3,000 ft, the towns far ahead no longer show a hatch of short strokes or a grain under the haze (`?far81=0`).
+- **Failures:**
+  - **Every engine failure's checklist says "RUDDER ... AS RQRD"** (Airbus) or "AS NEEDED" (Boeing), right after the thrust lever line, and so does an engine shut down in flight.
+  - **A belly landing's slide counts as on the ground** for the fly-by-wire and the ground spoilers: the A321's law goes to its ground mode and the spoilers come out, though no wheel touches.
+  - **The 787-9 and 777 show SECONDARY MODE or DIRECT MODE** in amber on the PFD when their flight controls leave the normal mode. (`?pfdmark81=0`)
+  - **The gear-up row of the landing card says "score halved".**
+  - **The Failures tab fits a 1280×720 window:** its whole form shows down to the engine buttons, with the keyboard hints beside the Arm button.
+- **The game's data changed:** Gimhae's airport file and the new roads by night (`roads81/`, about 12 MB in both regions) go to [flight-sim-data](https://github.com/NuclearPlane787/flight-sim-data).
+- **With no failure armed and the gear down the flight model is v0.8.0's to the last bit.** Every look change has its switch on the page's address, on by default.
+
 ## v0.8.0 · 2026-11-28 · Failures: the Failures tab, warnings and checklists, the engines, the gear, the hydraulics and the degraded control laws; the data in its own repository
 
 Update 8 begins. Things can now fail, when you say so or by surprise.

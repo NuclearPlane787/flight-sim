@@ -60,7 +60,9 @@ if (inRegion('europe', import.meta.url)) {
 
   test('Lossiemouth: every taxi-in turns into its spot\'s lead-in by 100 degrees or less (no hairpin); without LEADIN_START it is one', () => {
     const ap = load('EGQS');
-    assert.deepEqual([...LEADIN_START], ['EGQS'], 'the rule is Lossiemouth\'s alone');
+    // (v0.8.1, routes item 2: the rule was widened to 43 more airports on purpose, each by its taxi-in check; Lossiemouth
+    // stays first in it. Was: deepEqual([...LEADIN_START], ['EGQS']), "the rule is Lossiemouth's alone".)
+    assert.equal([...LEADIN_START][0], 'EGQS', 'Lossiemouth is in the rule');
     const on = leadInTurns(ap);
     assert.equal(on.length, 20);
     for (const t of on) assert.ok(t.turn <= 100, `${t.at}: a ${t.turn.toFixed(0)} degree turn into the lead-in`);

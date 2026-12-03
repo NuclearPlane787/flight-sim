@@ -853,6 +853,13 @@ export function createSim({ ground, type = DEFAULT_TYPE } = {}) {
     const wowAny = wowN || wowL || wowR;
     const mainsWow = wowL || wowR;
     const onGround = mainsWow || (wowN && aglEst < 1);
+    // v0.8.1 (part 7): a belly landing's slide (scraping at the last step, no Indestructible: only a belly has scrapes
+    // then) counts as the ground for the fly-by-wire's mode, the ground spoilers and the law's environment, though no
+    // wheel is down. (Indestructible's slide stays as in v0.7.9.) Zero in every flight with the gear down.
+    // (The code review's 2nd: only a slide that lasts, more than 1 s on the skids since the last time in the air, so a
+    // brief scrape before a go-around leaves the fly-by-wire in its flight mode. X.groundTime counts the scraping too.)
+    const slide = !indestructible && X.scrapes !== 0 && X.groundTime > 1;
+    const gMains = mainsWow || slide;
 
     // v0.4.2: the predictive windshear warning, ahead along the track (pwsScan below).
     if (X.pwsT > 0) X.pwsT = Math.max(0, X.pwsT - dt);
@@ -872,14 +879,14 @@ export function createSim({ ground, type = DEFAULT_TYPE } = {}) {
     if (onGround || X.scrapes !== 0) { X.groundTime += dt; } else { X.airTime += dt; }
 
     // Flight / ground mode blend for the fly-by-wire.
-    if (wowN && mainsWow) X.flt = Math.max(0, X.flt - dt / 1.5);
-    else if (!mainsWow && !wowN) X.flt = Math.min(1, X.flt + dt / 4);
+    if ((wowN && mainsWow) || slide) X.flt = Math.max(0, X.flt - dt / 1.5);
+    else if (!gMains && !wowN) X.flt = Math.min(1, X.flt + dt / 4);
 
     // Environment for the AP and the FBW.
     E.tas = V; E.ias = ias; E.mach = mach; E.qbar = qbar; E.alpha = alpha; E.beta = beta;
     E.gamma = gamma; E.phi = phi; E.theta = theta; E.psi = psi; E.p = X.p; E.q = X.q; E.r = X.r;
     E.nz = X.nzPrev; E.vs = -X.vd; E.gs = gs; E.aglFt = Math.max(0, aglEst) / A.FT;
-    E.onGround = onGround; E.gearDown = X.gearPos > 0.99; E.slat = X.slat; E.flap = X.flap;
+    E.onGround = onGround || slide; E.gearDown = X.gearPos > 0.99; E.slat = X.slat; E.flap = X.flap;
     E.autoTrim = opts.autoTrim;   // v0.4.1: read by the Boeings' law only
     E.Ixx = Ixx; E.Iyy = Iyy; E.Izz = Izz; E.Ixz = Ixz; E.mass = mass; E.fAlong = X.fAlong;
     // Speeds for the protections.
@@ -967,8 +974,8 @@ export function createSim({ ground, type = DEFAULT_TYPE } = {}) {
     let lvHi = lever, revAny = revSel;
     if (split) { lvHi = TE[0]; revAny = false; for (let i = 0; i < NE; i++) { if (TE[i] > lvHi) lvHi = TE[i]; if (TE[i] < -0.02 && mainsWow) revAny = true; } }
     const leverIdle = lvHi <= 0.02;
-    if (mainsWow && ((controls.spoilersArmed && leverIdle && ias > 72 * A.KT) || revAny)) X.gspLatched = true;
-    if (lvHi > 0.05 || (!mainsWow && !wowN)) X.gspLatched = false;
+    if (gMains && ((controls.spoilersArmed && leverIdle && ias > 72 * A.KT) || revAny)) X.gspLatched = true;
+    if (lvHi > 0.05 || (!gMains && !wowN)) X.gspLatched = false;
     const sbInhibit = X.cfg === A.CONFIG_FULL || X.protAlpha || lvHi > 0.75 || X.alphaFloorLock;
     if (X.hOn !== 0) {   // v0.8.0 (part 7): only the panels with pressure move
       X.gsp = approach(X.gsp, X.gspLatched ? HE.groundSpoilers : 0, dt * (X.gspLatched ? 2.0 : 0.5));

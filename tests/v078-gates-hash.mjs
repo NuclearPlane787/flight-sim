@@ -12,7 +12,10 @@ for (const dir of ['../data/airports/', '../data/europe/airports/']) {
   // (Zaragoza's, Lossiemouth's and Fairford's files may be baked again in v0.7.8's part 3: left out, so the hash holds.)
   for (const f of readdirSync(base).filter((n) => /^[A-Z]{4}\.json$/.test(n) && !/^(LEZG|EGQS|EGVA)\./.test(n)).sort()) {
     const a = JSON.parse(readFileSync(new URL(f, base), 'utf8'));
-    const T = (a.buildings || []).filter((b) => b.kind === 'terminal').map((b) => G.openRing(b.points));
+    // (v0.8.1, routes item 3: Gimhae's two passenger terminals, read by the bake since v0.8.1, are left out here, so the
+    // hash still compares with the pushed v0.7.7's and v0.7.8's; tests/v081-routes.test.mjs checks their sixteen bridges.)
+    const v081 = (b) => a.icao === 'RKPK' && / Passenger Terminal$/.test(b.name || '');
+    const T = (a.buildings || []).filter((b) => b.kind === 'terminal' && !v081(b)).map((b) => G.openRing(b.points));
     const fit = G.gateFit(a.icao);
     for (const s of a.stands || []) {
       stands++;

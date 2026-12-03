@@ -50,6 +50,29 @@ function withFlood(mat, nightU, strength) {
   return mat;
 }
 
+// v0.8.1 (?cockpit81=0, or FS_COCKPIT81=0 in node, for v0.8.0's): the windscreen's ragged top edge. The windows are cut from the
+// shell by its alpha map (2048 px over 4.4 m of nose: 2.1 mm a texel), and No. 1's top runs fore and aft along the
+// crown about a metre from the eye, where one texel came to about 1.5 screen pixels at 1440 × 900. The alpha test's
+// 0.5 line through bilinear texels kinks at every texel, and alpha-to-coverage dithers those kinks into a sawtooth
+// (with it off, the line showed the kinks as 1 px blips: tests/browser-v081-cockpit.mjs's run 3). So the map is twice
+// as fine along x (4096 × 2048), read from its full size only (no mipmaps: one flat white with black holes needs none
+// against shimmer, and it costs 32 MB of GPU memory against the old 21 MB with mipmaps).
+function cockpit81() {
+  try {
+    const s = (typeof location !== 'undefined' && location && location.search) || '';
+    const m = /[?&]cockpit81=([01])\b/.exec(s);
+    if (m) return m[1] === '1';
+  } catch (e) { /* no location */ }
+  try { if (typeof process !== 'undefined' && process.env && (process.env.FS_COCKPIT81 === '0' || process.env.COCKPIT81 === '0')) return false; } catch (e) { /* no process */ }
+  return true;
+}
+function shellAlpha() {
+  if (!cockpit81()) return createCockpitAlpha(windowOutlines());
+  const t = createCockpitAlpha(windowOutlines(), 4096, 2048, 2);   // (the soft edge: livery.js)
+  t.generateMipmaps = false; t.minFilter = THREE.LinearFilter;
+  return t;
+}
+
 export function createCockpit() {
   const object = new THREE.Group();
   object.name = 'cockpit';
@@ -75,7 +98,7 @@ export function createCockpit() {
     const mat = new THREE.MeshStandardMaterial({
       color: C.shell, roughness: 0.85, metalness: 0, side: THREE.BackSide,
       emissive: '#27313b', // stands in for the light bouncing round the flight deck
-      alphaMap: createCockpitAlpha(windowOutlines()), alphaTest: 0.5, alphaToCoverage: true,
+      alphaMap: shellAlpha(), alphaTest: 0.5, alphaToCoverage: true,
     });
     withFlood(mat, nightU, 0.3);
     const m = new THREE.Mesh(b.build(), mat);

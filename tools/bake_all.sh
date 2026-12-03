@@ -16,7 +16,9 @@ echo "bake_all.sh: stopped, nothing run. It rewrites data/terrain/height.i16.gz,
 exit 2
 set -e
 cd "$(dirname "$0")/.."
-PY="/tmp/flight-sim/venv/bin/python -I"
+# v0.8.1: the venv lives in ~/Library/Caches/flight-sim/venv (outside /tmp, which macOS empties); /tmp is the fallback.
+VENV="$HOME/Library/Caches/flight-sim/venv"; [ -x "$VENV/bin/python" ] || VENV=/tmp/flight-sim/venv
+PY="$VENV/bin/python -I"
 G="python3 tools/cpu-guard.py"
 if [ "$1" = "--fresh" ]; then rm -f /tmp/flight-sim/bake/geom_*.pkl /tmp/flight-sim/bake/*.rec; fi
 $G --label bake-height    -- $PY tools/bake_height.py

@@ -34,6 +34,25 @@ function lookSwitch(q, env) {
   return true;
 }
 export const LIGHTS79 = lookSwitch('lights79', 'FS_LIGHTS79');
+// v0.8.1 part 4 (briefs/V0-8-1.md, "cities at night"): three looks, each behind its own switch, on by default.
+//   ?bridges81=0  the lamps (and cars) on a bridge stand on its deck: the deck's height runs from the ground at the
+//                 bridge's one end to the other's (OSM's bridge=*), at least 5 m a layer over the ground or water
+//                 below; none in a tunnel (OSM's tunnel=*);
+//   ?rural81=0    the motorways, trunks and links between the cities (outside the urban mask), lit as the cities'
+//                 roads are, at RURAL81_I of their brightness;
+//   ?cars81=0     the cars run on with no restart at a 64 km cell's edge or a joined way's end (each line piece
+//                 carries its chain's id and arc: tools/bake_region_roads.py bake81), and stand out from the
+//                 streetlights (brighter and bigger).
+// Any of the three on reads the FSR2 cells (<base>roads81/, index version 2; the FSR1 cells if they're missing).
+// All three off: v0.8.0's FSR1 files and shader text exactly.
+export const BRIDGES81 = lookSwitch('bridges81', 'FS_BRIDGES81');
+export const RURAL81 = lookSwitch('rural81', 'FS_RURAL81');
+export const CARS81 = lookSwitch('cars81', 'FS_CARS81');
+export const ROADS81 = BRIDGES81 || RURAL81 || CARS81;
+export const RURAL81_I = 0.35;   // (0.5 at first: the pictures reader found the motorways brighter than the towns they join)
+// A segment's level byte (FSR2): bits 0..2 a bridge's layer, bit 3 a tunnel, bit 4 rural. A piece's flags (info.y's
+// 4 × flags): bit 3 bridge, bit 4 tunnel, bit 5 rural, bits 6..8 the bridge's layer.
+export const LEV_TUNNEL = 8, LEV_RURAL = 16;
 
 export const ROAD_CLASSES = ['motorway', 'trunk', 'primary', 'motorway_link'];
 export const PIECE_M = 300;            // a piece's longest (m)
@@ -109,6 +128,7 @@ export function carsOnPiece(s0, len, P, density, seedI, dir) {
 export function parseRoadTile(buf) {
   const dv = new DataView(buf instanceof ArrayBuffer ? buf : buf.buffer, buf.byteOffset || 0, buf.byteLength);
   const magic = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
+  if (magic === 'FSR2') return parseRoadTile2(dv);
   if (magic !== 'FSR1') throw new Error('roadlights: not an FSR1 file');
   const nl = dv.getUint32(4, true);
   let o = 12 + 4 * nl;
@@ -124,39 +144,118 @@ export function parseRoadTile(buf) {
   return lines;
 }
 
+// v0.8.1: an FSR2 cell (tools/bake_region_roads.py bake81) → its lines as FSR1's, plus chain (the chain's id), s0 (the
+// chain's arc at the first vertex, m) and lev (each segment's level byte).
+function parseRoadTile2(dv) {
+  const nl = dv.getUint32(4, true);
+  let o = 12 + 12 * nl;
+  const lines = new Array(nl);
+  for (let k = 0; k < nl; k++) {
+    const r = 12 + 12 * k;
+    const cls = dv.getUint8(r), flags = dv.getUint8(r + 1), m = dv.getUint16(r + 2, true);
+    const chain = dv.getUint32(r + 4, true), s0 = dv.getFloat32(r + 8, true);
+    const x = new Float64Array(m), y = new Float64Array(m);
+    let px = dv.getUint16(o, true), py = dv.getUint16(o + 2, true); o += 4;
+    x[0] = px; y[0] = py;
+    for (let v = 1; v < m; v++) { px += dv.getInt16(o, true); py += dv.getInt16(o + 2, true); o += 4; x[v] = px; y[v] = py; }
+    lines[k] = { cls, flags, x, y, chain, s0, lev: null };
+  }
+  for (const l of lines) { const n = l.x.length - 1; l.lev = new Uint8Array(dv.buffer.slice(dv.byteOffset + o, dv.byteOffset + o + n)); o += n; }
+  return lines;
+}
+
+// v0.8.1: a chain's integer seed (24 bits, exact in a float): the same in every cell the chain crosses.
+export function chainSeed(chain) {
+  let h = Math.imul((chain + 1) | 0, 0x9e3779b1) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b) >>> 0;
+  return (h ^ (h >>> 13)) & 0xffffff;
+}
+
+// v0.8.1: a line's bridges, as each segment's [ax, ay, bx, by] (cell m): the ends of the run of bridge segments it
+// lies in (null where it isn't on a bridge).
+export function bridgeEnds(l) {
+  const n = l.x.length - 1, out = new Array(n).fill(null);
+  if (!l.lev) return out;
+  let v = 0;
+  while (v < n) {
+    if (!(l.lev[v] & 7)) { v++; continue; }
+    let w = v;
+    while (w < n && (l.lev[w] & 7)) w++;
+    const e = [l.x[v], l.y[v], l.x[w], l.y[w]];
+    for (let u = v; u < w; u++) out[u] = e;
+    v = w;
+  }
+  return out;
+}
+
+// v0.8.1: the deck's height as the shaders' deck81() works it out (a mirror for the tests): m [x, y] on a piece with
+// flags (the piece's, info.y / 4) and brg [ax, ay, bx, by]; ground(x, y) the terrain's height.
+export function deckHeight81(m, flags, brg, ground) {
+  const hgt = ground(m[0], m[1]);
+  if ((flags & 8) !== 8) return hgt;
+  const ex = brg[2] - brg[0], ey = brg[3] - brg[1];
+  const t = Math.min(Math.max(((m[0] - brg[0]) * ex + (m[1] - brg[1]) * ey) / Math.max(ex * ex + ey * ey, 1), 0), 1);
+  const hd = ground(brg[0], brg[1]) + (ground(brg[2], brg[3]) - ground(brg[0], brg[1])) * t;
+  return Math.max(hd, hgt + 5 * ((flags >> 6) & 7));
+}
+
 // A cell's lines cut into pieces of at most PIECE_M: the instance data, 8 floats a piece: ax, ay, bx, by (map m),
 // then s0 (the arc from the line's start), cls + 4 × flags (bit 0 one way, bit 1 left-hand traffic, bit 2 a far piece:
 // FAR_X × PIECE_M long, a lamp every FAR_X × spacing, the same lamps as every FAR_X-th near one), led (0..1, the
 // country's share of white lamps) and seed (the line's integer seed). Returns { lamps, cars, nLamps, nCars }, cars
 // holding the motorways' and trunks' pieces only. meta(x, y) → { led, left } for a line (by its first vertex).
-export function buildPieces(lines, x0, y0, cellKey, meta, far = false) {
+//
+// v0.8.1 (FSR2 lines, which carry lev): with o.rural false the rural segments are left out; with o.chains (cars81) the
+// arc starts at the line's chain arc s0 and the seed is chainSeed(chain); with o.bridges each record is ST81 = 12
+// floats, the 8 above then the bridge's ends (map m; 0 0 0 0 off a bridge) and the flags carry bridge, tunnel, rural
+// and the layer (else the flags carry rural only). Returns stride too (8 or 12).
+export const ST81 = 12;
+export function buildPieces(lines, x0, y0, cellKey, meta, far = false, o = null) {
   const PL = far ? PIECE_M * FAR_X : PIECE_M;
+  const v81 = !!(o && lines.length && lines[0].lev);
+  const rural = !v81 || o.rural !== false, chains = v81 && !!o.chains, brid = v81 && !!o.bridges;
+  const ST = brid ? ST81 : 8;
+  const skip = (l, v) => !rural && (l.lev[v - 1] & LEV_RURAL);
   let n = 0, nc = 0;
   for (const l of lines) for (let v = 1; v < l.x.length; v++) {
+    if (v81 && skip(l, v)) continue;
     const k = Math.max(1, Math.ceil(Math.hypot(l.x[v] - l.x[v - 1], l.y[v] - l.y[v - 1]) / PL));
     n += k; if (l.cls <= 1 && !far) nc += k;
   }
-  const lamps = new Float32Array(n * 8), cars = new Float32Array(nc * 8);
+  const lamps = new Float32Array(n * ST), cars = new Float32Array(nc * ST);
   let a = 0, c = 0;
+  const rec = new Array(ST).fill(0);
   lines.forEach((l, li) => {
     const m = meta(x0 + l.x[0], y0 + l.y[0]);
     const flags = (l.flags & 1) | (m.left ? 2 : 0) | (far ? 4 : 0);
-    const seed = ((cellKey * 131071) ^ (li * 2654435761)) & 0xffffff;
-    let s = 0;
+    const seed = chains ? chainSeed(l.chain) : ((cellKey * 131071) ^ (li * 2654435761)) & 0xffffff;
+    const be = brid ? bridgeEnds(l) : null;
+    let s = chains ? l.s0 : 0;
     for (let v = 1; v < l.x.length; v++) {
       const ax = x0 + l.x[v - 1], ay = y0 + l.y[v - 1], bx = x0 + l.x[v], by = y0 + l.y[v];
       const L = Math.hypot(bx - ax, by - ay), k = Math.max(1, Math.ceil(L / PL));
+      if (v81 && skip(l, v)) { s += L; continue; }
+      let f = flags;
+      if (v81) {
+        const lv = l.lev[v - 1];
+        if (lv & LEV_RURAL) f |= 32;
+        if (brid) { if (lv & 7) f |= 8 | ((lv & 7) << 6); if (lv & LEV_TUNNEL) f |= 16; }
+      }
+      const e = be && be[v - 1];
       for (let q = 0; q < k; q++) {
         const t0 = q / k, t1 = (q + 1) / k;
-        const rec = [ax + (bx - ax) * t0, ay + (by - ay) * t0, ax + (bx - ax) * t1, ay + (by - ay) * t1,
-          s + L * t0, l.cls + 4 * flags, m.led, seed];
-        lamps.set(rec, a * 8); a++;
-        if (l.cls <= 1 && !far) { cars.set(rec, c * 8); c++; }
+        rec[0] = ax + (bx - ax) * t0; rec[1] = ay + (by - ay) * t0; rec[2] = ax + (bx - ax) * t1; rec[3] = ay + (by - ay) * t1;
+        rec[4] = s + L * t0; rec[5] = l.cls + 4 * f; rec[6] = m.led; rec[7] = seed;
+        if (brid) {
+          if (e) { rec[8] = x0 + e[0]; rec[9] = y0 + e[1]; rec[10] = x0 + e[2]; rec[11] = y0 + e[3]; } else rec[8] = rec[9] = rec[10] = rec[11] = 0;
+        }
+        lamps.set(rec, a * ST); a++;
+        if (l.cls <= 1 && !far) { cars.set(rec, c * ST); c++; }
       }
       s += L;
     }
   });
-  return { lamps, cars, nLamps: n, nCars: nc };
+  return { lamps, cars, nLamps: n, nCars: nc, stride: ST };
 }
 
 // The country's lamps: the share of white LED (Korea's and Japan's cities whiter, China a mix, Europe's streets
@@ -304,10 +403,54 @@ const FRAG = /* glsl */ `
     #include <colorspace_fragment>
   }`;
 
-// The shader text, for the tests (chunks: glsl.js's).
-export function roadShaders(chunks) {
-  const head = `${chunks.UNIFORMS_GLSL}\n${chunks.NOISE_GLSL}\n${chunks.HEIGHT_GLSL}\n${chunks.ATMOS_GLSL}\n${HASH_GLSL}\n${COMMON_VERT}\n`;
-  return { lamp: head + LAMP_VERT, car: head + CAR_VERT, frag: FRAG };
+// v0.8.1: the three looks' splices, each at an anchor that occurs once in its text (o: { bridges, rural, cars }).
+const DECK81 = /* glsl */ `
+  attribute vec4 brg;    // v0.8.1: the bridge's ends (map m), for its deck
+  // The deck's height on a bridge (flags bit 3): from the ground at its one end to the other's, at least 5 m a layer
+  // over what lies below (the river, the road under it).
+  float deck81(vec2 m, float hgt, int flags) {
+    if ((flags & 8) != 8) return hgt;
+    vec2 e = brg.zw - brg.xy;
+    float t = clamp(dot(m - brg.xy, e) / max(dot(e, e), 1.0), 0.0, 1.0);
+    float hd = mix(terrainHeight(brg.xy), terrainHeight(brg.zw), t);
+    return max(hd, hgt + 5.0 * float((flags >> 6) & 7));
+  }
+`;
+const R81 = {
+  common: [['  attribute vec4 info;   // s0, cls + 4 flags, led, seed\n', (a, o) => o.bridges ? a + DECK81 : a]],
+  lamp: [
+    ['    bool far = (flags & 4) == 4;\n', (a, o) => o.bridges ? a + '    if ((flags & 16) == 16) { hide(); return; }   // (v0.8.1: a tunnel)\n' : a],
+    ['    float hgt = terrainHeight(m);\n    vec3 wp = vec3(pc.x, hgt + 10.0, -pc.y);\n',
+      (a, o) => o.bridges ? a.replace('terrainHeight(m);', 'deck81(m, terrainHeight(m), flags);') : a],
+    ['    I *= 0.8 + 0.4 * h0;\n', (a, o) => o.rural ? a + `    if ((flags & 32) == 32) I *= ${RURAL81_I.toFixed(2)};   // (v0.8.1: between the cities)\n` : a],
+  ],
+  car: [
+    ['    if (oneway && stream == 1) { hide(); return; }\n', (a, o) => o.bridges ? a + '    if ((flags & 16) == 16) { hide(); return; }   // (v0.8.1: a tunnel)\n' : a],
+    ['    float hgt = terrainHeight(m);\n    vec3 wp = vec3(pc.x, hgt + 1.2, -pc.y);\n',
+      (a, o) => o.bridges ? a.replace('terrainHeight(m);', 'deck81(m, terrainHeight(m), flags);') : a],
+    // v0.8.1 cars81: told from the streetlights from 3,000 ft: half as bright again and bigger, reaching further.
+    ['    float I = (towards ? 1.6 : 2.3) * fade;\n    I *= clamp(pow(1500.0 / max(d3, 1.0), 0.8), 0.0, 1.0);\n',
+      (a, o) => o.cars ? '    float I = (towards ? 2.6 : 3.6) * fade;\n    I *= clamp(pow(2600.0 / max(d3, 1.0), 0.8), 0.0, 1.0);\n' : a],
+    // (v0.8.1 rural81, after the pictures review: the cars between the cities at the rural lamps' share too)
+    ['    gl_PointSize = clamp(px, 1.8, 3.5) * step(0.002, I);\n', (a, o) => o.rural ? `    if ((flags & 32) == 32) I *= ${RURAL81_I.toFixed(2)};   // (v0.8.1: between the cities)\n` + a : a],
+    ['    gl_PointSize = clamp(px, 1.8, 3.5) * step(0.002, I);\n',
+      (a, o) => o.cars ? '    gl_PointSize = clamp(px * 1.5, 2.8, 5.0) * step(0.002, I);\n' : a],
+  ],
+};
+export function roads81Splice(src, which, o) {
+  for (const [anchor, f] of R81[which]) {
+    const k = src.indexOf(anchor);
+    if (k < 0 || src.indexOf(anchor, k + 1) >= 0) throw new Error('roadlights: v0.8.1 anchor not found once: ' + anchor.trim());
+    src = src.slice(0, k) + f(anchor, o) + src.slice(k + anchor.length);
+  }
+  return src;
+}
+export const LOOKS81 = { bridges: BRIDGES81, rural: RURAL81, cars: CARS81 };
+
+// The shader text, for the tests (chunks: glsl.js's; o: the v0.8.1 looks, by default the page's switches).
+export function roadShaders(chunks, o = LOOKS81) {
+  const head = `${chunks.UNIFORMS_GLSL}\n${chunks.NOISE_GLSL}\n${chunks.HEIGHT_GLSL}\n${chunks.ATMOS_GLSL}\n${HASH_GLSL}\n${roads81Splice(COMMON_VERT, 'common', o)}\n`;
+  return { lamp: head + roads81Splice(LAMP_VERT, 'lamp', o), car: head + roads81Splice(CAR_VERT, 'car', o), frag: FRAG };
 }
 
 async function fetchGz(url) {
@@ -318,8 +461,10 @@ async function fetchGz(url) {
 
 // The part (world.js): createRoadLights(scene, uniforms, chunks, { baseUrl }). update({ camMap }) each frame;
 // setClock(ms) whenever the clock moves (world.js passes sky.setTime's).
-export function createRoadLights(scene, uniforms, chunks, { baseUrl = 'data/', loader = fetchGz, fetchJson = null } = {}) {
-  const sh = roadShaders(chunks);
+export function createRoadLights(scene, uniforms, chunks, { baseUrl = 'data/', loader = fetchGz, fetchJson = null, looks = LOOKS81 } = {}) {
+  const sh = roadShaders(chunks, looks);
+  const any81 = !!(looks.bridges || looks.rural || looks.cars);
+  let dir = 'roads/', v81 = false;   // (v0.8.1: roads81/ when its index loads)
   const group = new THREE.Group();
   group.name = 'road-lights';
   group.visible = false;
@@ -348,6 +493,11 @@ export function createRoadLights(scene, uniforms, chunks, { baseUrl = 'data/', l
     d.seg = new THREE.InstancedBufferAttribute(d.segArr, 4); d.seg.setUsage(THREE.DynamicDrawUsage);
     d.info = new THREE.InstancedBufferAttribute(d.infoArr, 4); d.info.setUsage(THREE.DynamicDrawUsage);
     d.geo.setAttribute('seg', d.seg); d.geo.setAttribute('info', d.info);
+    if (looks.bridges) {   // v0.8.1: the bridge's ends
+      d.brgArr = new Float32Array(cap * 4);
+      d.brg = new THREE.InstancedBufferAttribute(d.brgArr, 4); d.brg.setUsage(THREE.DynamicDrawUsage);
+      d.geo.setAttribute('brg', d.brg);
+    }
     // three.js keeps the instance count the first attributes allowed (_maxInstanceCount) and draws no more than it:
     // forget it, so the grown arrays are drawn in full.
     delete d.geo._maxInstanceCount;
@@ -365,8 +515,16 @@ export function createRoadLights(scene, uniforms, chunks, { baseUrl = 'data/', l
   const fmt = new Map();
 
   (async () => {
+    const get = async (u) => (fetchJson ? await fetchJson(u) : await (await fetch(u)).json());
+    if (any81) {
+      // v0.8.1: the FSR2 cells; v0.8.0's FSR1 cells if they aren't installed.
+      try {
+        const ix = await get(baseUrl + 'roads81/roads.json');
+        if (ix && ix.version === 2) { index = ix; dir = 'roads81/'; v81 = true; dirty = true; return; }
+      } catch { /* not installed */ }
+    }
     try {
-      index = fetchJson ? await fetchJson(baseUrl + 'roads/roads.json') : await (await fetch(baseUrl + 'roads/roads.json')).json();
+      index = await get(baseUrl + 'roads/roads.json');
       if (!index || index.version !== 1) { index = null; failed = true; } else dirty = true;
     } catch { failed = true; }
   })();
@@ -403,7 +561,7 @@ export function createRoadLights(scene, uniforms, chunks, { baseUrl = 'data/', l
       const C = index.cell;
       const c = { state: 'loading', i, j, cx: index.x0 + (i + 0.5) * C, cy: index.y0 + (j + 0.5) * C };
       cells.set(key, c);
-      loader(baseUrl + 'roads/' + index.tiles[key].file)
+      loader(baseUrl + dir + index.tiles[key].file)
         .then((buf) => { c.buf = buf; c.state = 'raw'; queue.push(c); })
         .catch(() => { c.state = 'bad'; });
     }
@@ -433,16 +591,19 @@ export function createRoadLights(scene, uniforms, chunks, { baseUrl = 'data/', l
     const R2 = NEAR_CELL_M * NEAR_CELL_M;
     // (And no piece whose middle is past the draw's own radius, plus a rebuild cell: the shader fades them out anyway.)
     const RM = (what === 'cars' ? CAR_RADIUS_M : ROAD_RADIUS_M) + REBUILD_M, RM2 = RM * RM;
+    // (v0.8.1, the code review's 6th: the stride from a cell that has pieces, not just the first: an empty cell says 8)
+    const ST = ((use.find((c) => c.nLamps > 0 || c.nCars > 0) || use[0]) || {}).stride || 8, brg = d.brg && ST === ST81;
     const copy = (src, test) => {
-      const k = src.length / 8;
+      const k = src.length / ST;
       for (let p = 0; p < k; p++) {
-        const s = p * 8;
+        const s = p * ST;
         const mx = (src[s] + src[s + 2]) * 0.5 - cam.x, my = (src[s + 1] + src[s + 3]) * 0.5 - cam.y, m2 = mx * mx + my * my;
         if (m2 > RM2) continue;
         if (test !== 0 && (m2 <= R2) !== (test > 0)) continue;
         const t = o * 4;
         d.segArr[t] = src[s]; d.segArr[t + 1] = src[s + 1]; d.segArr[t + 2] = src[s + 2]; d.segArr[t + 3] = src[s + 3];
         d.infoArr[t] = src[s + 4]; d.infoArr[t + 1] = src[s + 5]; d.infoArr[t + 2] = src[s + 6]; d.infoArr[t + 3] = src[s + 7];
+        if (brg) { d.brgArr[t] = src[s + 8]; d.brgArr[t + 1] = src[s + 9]; d.brgArr[t + 2] = src[s + 10]; d.brgArr[t + 3] = src[s + 11]; }
         o++;
       }
     };
@@ -453,7 +614,7 @@ export function createRoadLights(scene, uniforms, chunks, { baseUrl = 'data/', l
     }
     d.count = o;
     d.geo.instanceCount = o;
-    for (const a of [d.seg, d.info]) { a.needsUpdate = true; a.clearUpdateRanges(); a.addUpdateRange(0, Math.max(o * 4, 4)); }
+    for (const a of d.brg ? [d.seg, d.info, d.brg] : [d.seg, d.info]) { a.needsUpdate = true; a.clearUpdateRanges(); a.addUpdateRange(0, Math.max(o * 4, 4)); }
   }
 
   function updateHour(camMap) {
@@ -480,6 +641,7 @@ export function createRoadLights(scene, uniforms, chunks, { baseUrl = 'data/', l
     object: group,
     setClock(ms) { if (Number.isFinite(ms)) clockMs = ms; },
     get index() { return index; },
+    get dir() { return dir; },
     get counts() { return { lampPieces: lamps.count, carPieces: cars.count, cells: [...cells.values()].filter((c) => c.state === 'ready').length, hour: localHour, zone: hourZone }; },
     update({ camMap }) {
       const on = uniforms.uNight.value >= 0.01 && !!index;
@@ -492,8 +654,9 @@ export function createRoadLights(scene, uniforms, chunks, { baseUrl = 'data/', l
           const lines = parseRoadTile(c.buf);
           const C = index.cell;
           const x0 = index.x0 + c.i * C, y0 = index.y0 + c.j * C, key = (c.i * 4099 + c.j) | 0;
-          const r = buildPieces(lines, x0, y0, key, meta), f = buildPieces(lines, x0, y0, key, meta, true);
-          Object.assign(c, { lamps: r.lamps, cars: r.cars, nLamps: r.nLamps, nCars: r.nCars, far: f.lamps, nFar: f.nLamps, state: 'ready', buf: null });
+          const o81 = v81 ? { rural: !!looks.rural, chains: !!looks.cars, bridges: !!looks.bridges } : null;
+          const r = buildPieces(lines, x0, y0, key, meta, false, o81), f = buildPieces(lines, x0, y0, key, meta, true, o81);
+          Object.assign(c, { lamps: r.lamps, cars: r.cars, nLamps: r.nLamps, nCars: r.nCars, far: f.lamps, nFar: f.nLamps, stride: r.stride, state: 'ready', buf: null });
           dirty = true;
         } catch { c.state = 'bad'; c.buf = null; }
       }

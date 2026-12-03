@@ -61,7 +61,7 @@ test('nothing failed: the lights dark, no panel; a fire lights MASTER WARN and o
   assert.equal(al.aural, 'crc');
   assert.ok(al.panel);
   assert.match(al.panel.innerHTML, /ENG 1 FIRE/);
-  assert.match(al.panel.innerHTML, /data-step="1" data-act="engineSwitch"/);
+  assert.match(al.panel.innerHTML, /data-step="2" data-act="engineSwitch"/);   // v0.8.1 (part 7): the rudder's note is step 1 now
   assert.equal(warnBtn.classList.contains('on'), true);
   // A click on the light: out, the panel stays.
   warnBtn.click();

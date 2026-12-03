@@ -12,7 +12,13 @@
 // PW (the playwright module's path) is read as before; the cloud checks (tests/cloud/*.cjs) use their own install.
 import { pathToFileURL } from 'node:url';
 
-const mod = await import(pathToFileURL(process.env.PW || '/tmp/flight-sim/pw/node_modules/playwright/index.mjs').href);
+// v0.8.1 (part 0): the install's home is ~/Library/Caches/flight-sim/pw (macOS empties /tmp's old files at midnight);
+// /tmp/flight-sim/pw is the fallback for an older setup.
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+const PW_HOME = `${homedir()}/Library/Caches/flight-sim/pw/node_modules/playwright/index.mjs`;
+const PW_PATH = process.env.PW || (existsSync(PW_HOME) ? PW_HOME : '/tmp/flight-sim/pw/node_modules/playwright/index.mjs');
+const mod = await import(pathToFileURL(PW_PATH).href);
 export const CLOSE_MS = Number(process.env.FS_CLOSE_MS) > 0 ? Number(process.env.FS_CLOSE_MS) : 8000;
 
 let lastResort = null;

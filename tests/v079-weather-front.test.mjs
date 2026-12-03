@@ -72,9 +72,13 @@ test('a front set in flight goes on from where it stands; "Still" leaves it wher
   assert.ok(Math.abs(W.frontMetres(s1.ends, T + 1800) - 30 * KT * 1800) < 1e-6);
   assert.ok(W.blendWeight(s1.ends, 0, y, T + 1800) > w0);
   const s2 = W.withFront(s1, 0, T + 1800);                            // "Still", half an hour later
-  assert.equal('frontKt' in s2.ends, false); assert.equal('frontT0' in s2.ends, false);
+  // (v0.8.1: "Still" now keeps frontT0 and the earlier segment in frontHist, so that a rewind to before it reads the
+  // front as it was: at t = 0 the front stands where s1 had it then (w0), no longer where it came to. Was:
+  // 'frontT0' absent, and t = 0 in the loop below. tests/v081-front-rewind.test.mjs covers the history.)
+  assert.equal('frontKt' in s2.ends, false); assert.equal(s2.ends.frontT0, T + 1800);
   assert.ok(Math.abs(s2.ends.frontM - 30 * KT * 1800) < 1e-6, 'the front stays where it has come to');
-  for (const t of [0, T + 1800, T + 9000]) assert.equal(W.blendWeight(s2.ends, 0, y, t), W.blendWeight(s1.ends, 0, y, T + 1800));
+  for (const t of [T + 1800, T + 9000]) assert.equal(W.blendWeight(s2.ends, 0, y, t), W.blendWeight(s1.ends, 0, y, T + 1800));
+  for (const t of [0, T, T + 900]) assert.equal(W.blendWeight(s2.ends, 0, y, t), W.blendWeight(s1.ends, 0, y, t));
   const s3 = W.withFront(s2, -30, T + 3600);                          // "To destination": back the way it came, from there
   assert.ok(Math.abs(W.frontMetres(s3.ends, T + 3600) - 30 * KT * 1800) < 1e-6);
   assert.ok(Math.abs(W.frontMetres(s3.ends, T + 5400)) < 1e-6);

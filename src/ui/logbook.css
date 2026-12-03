@@ -4,7 +4,8 @@
 .fssc-root { position: absolute; right: 24px; bottom: 24px; z-index: 20; pointer-events: auto;
   font-family: var(--font); color: #e8e8e8; }
 .fssc-root[hidden] { display: none; }
-.fssc-card { width: 372px; box-sizing: border-box; background: rgba(14, 19, 24, 0.94); border: 1px solid #36414a;
+/* v0.8.1: opaque (was rgba(14, 19, 24, 0.94): the engine panel's and the EICAS's bright lines read through it) */
+.fssc-card { width: 372px; box-sizing: border-box; background: rgb(14, 19, 24); border: 1px solid #36414a;
   border-radius: 10px; box-shadow: 0 8px 36px rgba(0, 0, 0, 0.6); padding: 16px 16px 12px; }
 .fssc-top { display: flex; gap: 14px; align-items: center; }
 .fssc-grade { flex: none; width: 76px; height: 76px; border: 3px solid; border-radius: 12px; display: flex;

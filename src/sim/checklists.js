@@ -80,6 +80,11 @@ const failedKinds = (failures, i) => {
 const sw = (text, name, arg, done, extra) => ({ text, kind: 'switch', act: { name, arg }, done: !!done, ...extra });
 const fly = (text, done) => ({ text, kind: 'fly', done: !!done });
 const note = (text) => ({ text, kind: 'note', done: false });
+// v0.8.1 (part 7): an engine out in flight yaws the aircraft: the public engine-failure drills hold it with the rudder
+// first, with the thrust (Airbus "RUDDER ..... AS RQRD", Boeing "RUDDER ..... AS NEEDED" [EST]). A note (flown, not
+// ticked: nextStep passes it), in flight only, put straight after the thrust lever's line (or first, with none).
+const RUDDER = { airbus: 'RUDDER ..... AS RQRD', boeing: 'RUDDER ..... AS NEEDED' };
+const rudderIn = (steps, at, st, boeing) => { if (!onGroundOf(st)) steps.splice(at, 0, note(boeing ? RUDDER.boeing : RUDDER.airbus)); return steps; };
 
 // The start's words on a relight step: its progress while it runs, why it can't when it can't.
 // On the ground for the alerts: a wheel on it, or sliding or lying on the belly (the sim's onGround reads the wheels
@@ -131,6 +136,7 @@ function fireAlert(i, n, e, st, controls, family) {
       note(onGroundOf(st) ? 'STOP THE AIRPLANE: EVACUATION IF NEEDED' : 'PLAN TO LAND AT THE NEAREST SUITABLE AIRPORT'),
     ];
   }
+  rudderIn(steps, 1, st, boeing);   // v0.8.1 (part 7)
   return {
     id: 'fire-' + i, level: 'warning', engine: i,
     title: boeing ? `FIRE ENG ${N}` : `ENG ${N} FIRE`,
@@ -163,6 +169,7 @@ function engAlert(i, n, e, st, controls, family, fk) {
       note(START_BLOCK_TEXT.seized),
       land,
     ];
+    rudderIn(steps, 1, st, boeing);   // v0.8.1 (part 7)
   } else {
     const relight = sw(`${failed ? 'RELIGHT: ' : ''}${master} ..... ${ON}`, 'engineSwitch', [i, true], e.sw && !flamed && !e.pushed,
       { ready: !e.pushed, info: e.pushed ? START_BLOCK_TEXT.fire : e.sw && !flamed ? startInfo(e) : '' });
@@ -172,6 +179,7 @@ function engAlert(i, n, e, st, controls, family, fk) {
       // Off: done once the switch is off, or the relight's off-and-on is past (the flameout's flag gone).
       steps.push(sw(`${master} ..... ${OFF}`, 'engineSwitch', [i, false], !e.sw || !flamed));
     }
+    rudderIn(steps, steps.length ? 1 : 0, st, boeing);   // v0.8.1 (part 7): after the lever's line, or first
     steps.push(relight);
     if (failed) steps.push(note(`IF NO RELIGHT: ${master} ..... ${OFF}`));
     steps.push(land);
@@ -432,6 +440,15 @@ function hydAlerts(st, controls, family, failures, warn, caut, tid) {
   if (st.slatsJam) caut.push(jamAlert('slats', st, controls, family, tid));
 }
 
+// v0.8.1 (part 7): could the hydraulics raise anything? A system below its working pressure, a pump failed, or a law
+// left (hydSysAlerts, hydPumpAlerts and lawAlert raise nothing otherwise). False: the quiet path, no list built.
+function hydBusy(H) {
+  if (H.law | 0) return true;
+  if (H.p) for (let s = 0; s < 3; s++) if (!(H.p[s] >= WORK_P)) return true;
+  if (H.pumps) for (const pu of H.pumps) if (pu.failed) return true;
+  return false;
+}
+
 // The alerts now. alertsOf(sim) or alertsOf(state, controls, family).
 export function alertsOf(a, controls, family) {
   let st = a, tid;
@@ -442,7 +459,7 @@ export function alertsOf(a, controls, family) {
   const eng = st.engines || [], n = eng.length, failures = st.failures || [];
   // Nothing failed and every engine burning (the common case): no alerts, without making anything.
   let quiet = failures.length === 0 && !(st.gearSys) && !(st.gearLegFlags && (st.gearLegFlags[0] | st.gearLegFlags[1] | st.gearLegFlags[2]))
-    && !(st.hyd && st.hyd.on) && !st.flapsJam && !st.slatsJam;   // v0.8.0 (part 7)
+    && !(st.hyd && st.hyd.on && hydBusy(st.hyd)) && !st.flapsJam && !st.slatsJam;   // v0.8.0 (part 7); v0.8.1 (part 7): hydraulics on and well are quiet
   if (quiet) for (let i = 0; i < n; i++) { const e = eng[i]; if (!e.off && (e.lit === false || e.fire)) { quiet = false; break; } }
   if (quiet) return NONE;
   const warn = [], caut = [];
@@ -467,7 +484,7 @@ export function alertsOf(a, controls, family) {
     if (cause && legs.some((p, k) => p < 0.999 && !(lf[k] & L_GONE))) caut.push(gearAlert(st, controls, family));
   }
   hydAlerts(st, controls, family, failures, warn, caut, tid);   // v0.8.0 (part 7)
-  return warn.concat(caut);
+  return warn.length || caut.length ? warn.concat(caut) : NONE;   // v0.8.1 (part 7): nothing to say, the shared empty list
 }
 
 // Do a step's action on the sim: true if it did something. engineSwitch with -1 is every engine.

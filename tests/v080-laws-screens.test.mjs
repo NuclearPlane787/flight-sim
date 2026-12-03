@@ -79,7 +79,9 @@ test('Boeing PFD: the autopilot status line blank in secondary and direct; the n
     for (const law of ['secondary', 'direct']) {
       const sim = aloft(type, { law }); const r = drawn(createBoeingPfd, sim);
       assert.equal(sim.state.law, law);
-      const st2 = r.texts.filter((t) => Math.abs(t.y - 0.116 * 800) < 0.5 && t.s !== 'A/P').map((t) => t.s);
+      // v0.8.1: the mode's own amber mark (SECONDARY MODE / DIRECT MODE) now sits on this line on purpose
+      // (tests/v081-pfdmark.test.mjs); the autopilot's status must still be blank.
+      const st2 = r.texts.filter((t) => Math.abs(t.y - 0.116 * 800) < 0.5 && t.s !== 'A/P' && !/^(SECONDARY|DIRECT) MODE$/.test(t.s)).map((t) => t.s);
       assert.deepEqual(st2, [], `${type} ${law}: ${st2.join('|')} (normal: ${status.join('|')})`);
     }
   }

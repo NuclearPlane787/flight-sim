@@ -73,6 +73,9 @@ def main(argv):
         if sha(out) != digest:
             sys.exit(f'copy mismatch: {rel}')
     mpath = os.path.join(dest, 'manifest.json')
+    if not any(r == 'manifest.json' for _, r in rows):   # v0.8.1: a few files (one airport) with no manifest (only a listed, checked one is merged)
+        print(f'installed into {os.path.relpath(dest, GAME)}: {len(files)} file(s); no manifest in the install, the folder\'s left as it is')
+        return
     staged = json.load(open(os.path.join(tree, 'manifest.json')))
     cur = json.load(open(mpath)) if os.path.exists(mpath) else {}
     for k in MERGE:

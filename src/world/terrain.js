@@ -23,7 +23,8 @@ const T77 = REGION.id === 'europe' && TOWNS77;
 const S77 = T77 && SUBURBS77;
 import { TREES78, PARK78_UNIFORMS, ground78Frag } from './parks78.js';   // v0.7.8 trees (the trees subagent's)
 import { SNOW78, snow78Frag } from './ground.js';   // v0.7.8 snow (the trees subagent's)
-import { TOWNS79, FAR79_UNIFORMS, far79Frag, setCentres79, update79 } from './fartowns.js';   // v0.7.9 towns (the towns subagent's): the far towns by day
+import { TOWNS79, FAR79_UNIFORMS, far79Frag, setCentres79, update79, PARK81_MEAN } from './fartowns.js';   // v0.7.9 towns (the towns subagent's): the far towns by day
+import { HARBOUR81, FAR81 } from './looks81.js';   // v0.8.1 looks (the looks subagent's): Barcelona's harbour basin
 function euZoneTexture() {
   const make = (z) => {
     const t = new THREE.DataTexture(z.data, z.nx, z.ny, THREE.RGBAFormat, THREE.UnsignedByteType);
@@ -82,6 +83,9 @@ export function createTerrain(scene, uniforms, chunks) {
   // GROUND stay names so the shader's text below is v0.6.4's character for character.
   const HIGH = true;
   const GROUND = true;
+  // v0.8.1 looks (looks81.js): the far towns' grain, with the far towns only (?towns79 on): the cover's wobble deciding
+  // built-up or not and the city's park blotches to their means once finer than a few pixels (glod: m a pixel covers).
+  const F81 = FAR81 && TOWNS79 && GROUND;
   const fine = GROUND ? createFineCover(uniforms, { baseUrl: dataUrl(import.meta.url, '../../') }) : null;
   if (GROUND) setFineOrigin(uniforms, { x: 0, y: 0 });
   const ringGeo = gridGeometry(GRID, GRID / 4 - 1);
@@ -207,8 +211,9 @@ export function createTerrain(scene, uniforms, chunks) {
         }` : ''}
         // Break the 250 m cells up with noise so the cover edges look natural.
         float wob = vnoise(m * 0.012) - 0.5 + 0.5 * (vnoise(m * 0.05) - 0.5);
-        float forest = smoothstep(0.35, 0.65, cov.r + wob * 0.5);
-        float urban = smoothstep(0.30, 0.60, cov.b + wob * 0.4);
+${F81 ? `        float k81t = 1.0 - smoothstep(1500.0, 2800.0, uCamAgl);   // v0.8.1 looks (looks81.js): the far towns' de-grain low down only
+` : ''}        float forest = smoothstep(0.35, 0.65, cov.r + wob * 0.5);
+        float urban = smoothstep(0.30, 0.60, cov.b + ${F81 ? `((vnoise(m * 0.012) - 0.5) * (1.0 - smoothstep(25.0, 90.0, glod) * k81t) + 0.5 * (vnoise(m * 0.05) - 0.5) * (1.0 - smoothstep(6.0, 22.0, glod) * k81t))` : 'wob'} * 0.4);
         float farm = smoothstep(0.30, 0.60, cov.g + wob * 0.4) * (1.0 - urban);
         ${GROUND ? '// v0.6.1: no fields inside an airfield (airport-mask.js clears its forest and built-up cover, not its farm share:\n        // the ground between the aprons and round the remote stands was tilled plots): the airfield\'s own grass.\n        farm *= 1.0 - smoothstep(0.86, 0.98, cov250.a);' : ''}
 
@@ -229,7 +234,7 @@ export function createTerrain(scene, uniforms, chunks) {
         ${GROUND ? 'float treeLine;\n        vec3 fields = fieldMosaic(gfp, paddy, m, glod, slope, vRawH, treeLine);' : 'vec3 fields = fieldColor(m, paddy, detailFade);'}${REGION.id === 'europe' ? '\n        // v0.7.1, Europe: the dry country\'s grass is straw, not green (ground.js\'s euZone(); East Asia\'s text has none of this).\n        float euGz = 0.0, euDz = 0.0;\n        euZone(m, euGz, euDz);\n        grass = mix(grass, vec3(0.150, 0.132, 0.075) * (0.80 + 0.4 * tex1), euDz * 0.8);' : ''}${EU77 ? '\n        // v0.7.7: in a polder\'s district the whole farmed ground is its strips, the land cover\'s grassland too (not bands of it).\n        farm = max(farm, euPol * (1.0 - urban) * (1.0 - smoothstep(0.86, 0.98, cov250.a)));' : ''}
         // Built-up ground: concrete and asphalt with a street grid.
         vec3 city = mix(vec3(0.085, 0.085, 0.083), vec3(0.14, 0.135, 0.125), tex2);
-        city = mix(city, canopy * 1.2, 0.35 * smoothstep(0.45, 0.75, vnoise(m * 0.02 + 9.0)));   // parks and street trees
+        city = mix(city, canopy * 1.2, 0.35 * ${F81 ? `mix(smoothstep(0.45, 0.75, vnoise(m * 0.02 + 9.0)), ${PARK81_MEAN.toFixed(4)}, smoothstep(20.0, 60.0, glod) * k81t)` : 'smoothstep(0.45, 0.75, vnoise(m * 0.02 + 9.0))'});   // parks and street trees${F81 ? ' (v0.8.1 looks: to their mean once under a few pixels)' : ''}
         vec2 sg = abs(fract(m / 400.0) - 0.5) * 400.0;
         float street = 1.0 - smoothstep(6.0, 9.0 + fwidth(m.x) * 2.0, min(sg.x, sg.y));          // arterial roads between blocks
         city = mix(city, vec3(0.045, 0.045, 0.05), street * 0.6 * (1.0 - smoothstep(3000.0, 9000.0, dist)));
@@ -328,9 +333,15 @@ export function createTerrain(scene, uniforms, chunks) {
           float tTown = fineW * smoothstep(0.20, 0.40, cov250.b) * (1.0 - smoothstep(0.3, 0.9, vZone));
           if (tTown > 0.0) wInl = mix(wInl, smoothstep(0.42, 0.58, fineWater(gfp) + wob * 0.06) * (1.0 - wSea), tTown);
         }` : ''}
-        if (wSea + wInl > 0.001) {
-          float depth = wSea > 0.0 ? clamp(-sea / 1500.0, 0.0, 1.0) : clamp(-inl / 150.0, 0.0, 1.0);
-          vec3 wc = waterShade(m, rel, depth, wInl / max(wSea + wInl, 1e-3));
+${HARBOUR81 ? `        // v0.8.1 looks (looks81.js): inland water on the land side of the coastline but within a few hundred metres of it (a
+        // port's inner basin the coastline closes off, a river's mouth, the 31 m cover's water on the shore): the sea's
+        // water, shallow (sea > 0 gives depth 0), not a lake's darker, calmer green.
+        // (The code review's second round, #1: the depth stays continuous: where there was no sea before the shift, the
+        // inland depth fades in over the same 250 to 400 m, so a wide river mouth shows no tone step at 400 m.)
+        float wSea081 = wSea, s81 = smoothstep(250.0, 400.0, sea);
+        { float c81 = wInl * (1.0 - s81); wSea += c81; wInl -= c81; }
+` : ''}        if (wSea + wInl > 0.001) {
+${HARBOUR81 ? '          float depth = wSea081 > 0.0 ? clamp(-sea / 1500.0, 0.0, 1.0) : clamp(-inl / 150.0, 0.0, 1.0) * s81;\n' : '          float depth = wSea > 0.0 ? clamp(-sea / 1500.0, 0.0, 1.0) : clamp(-inl / 150.0, 0.0, 1.0);\n'}          vec3 wc = waterShade(m, rel, depth, wInl / max(wSea + wInl, 1e-3));
           col = mix(col, wc, wSea + wInl);
         }
 

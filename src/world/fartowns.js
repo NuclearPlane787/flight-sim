@@ -36,6 +36,7 @@ import * as THREE from '../../vendor/three.module.js';
 import { REGION } from './regions.js';
 import { countryAt } from './region.js';
 import { cityMixOf, CITY_MAX_AGL } from './cities.js';
+import { FAR81 } from './looks81.js';   // v0.8.1 looks (the looks subagent's): the far towns' hatch and grain
 
 function lookSwitch(q, env) {   // as apron.js's
   try {
@@ -92,6 +93,9 @@ export function roofMean(code) {
 // The lots' share under a roof along each axis: [sparse, dense, a real centre's].
 export const FAR79_DUTY = { sparse: [0.46, 0.40], dense: [0.70, 0.62], centre: [0.84, 0.78], slabs: [0.62, 0.24] };
 export const FAR79_STREET_M = 14;                      // the block's edge street (m)
+// v0.8.1 looks: the mean of smoothstep(0.45, 0.75, vnoise(p)) (the city's park blotches), measured over 400 x 400 cells
+// of glsl.js's vnoise (tests/v081-looks.test.mjs).
+export const PARK81_MEAN = 0.3427;
 
 // The centres' window.
 export const FAR79_BLUR = 2;                           // v0.7.9 mend: box passes softening the window
@@ -172,11 +176,17 @@ vec3 far79Town(vec2 fp, vec2 m, vec3 ground, float dens, float trees, float ctr,
   // (v0.7.9 mend, after the pictures-only review: no shade or share steps a whole 400 m block or 1.6 km district at once:
   // on the map-aligned lattice those lined up into straight seams kilometres long. The blocks' own variation fades sooner,
   // and the coverage and the districts' tone vary continuously, by value noise.)
-  float bfade = smoothstep(80.0, 250.0, max(wm.x, wm.y));            // a block under a few pixels: its own variation goes
+  ${FAR81 ? `float k81 = 1.0 - smoothstep(1500.0, 2800.0, uCamAgl);           // (v0.8.1 looks: its changes low down only)
+  float bfade = mix(smoothstep(80.0, 250.0, max(wm.x, wm.y)), smoothstep(150.0, 600.0, max(wm.x, wm.y)), k81);   // (kept further low down: a block-scale mottle once the lots average)` : 'float bfade = smoothstep(80.0, 250.0, max(wm.x, wm.y));'}            // a block under a few pixels: its own variation goes
   float open = step(ihash(bc, 25u), 0.0625) * (1.0 - ctr) * (1.0 - bfade);
   duty *= 0.85 + 0.3 * vnoise(m * 0.0021 + 5.0);
   vec2 L = q / s + off;
-  vec2 lw = wm / s;
+  vec2 lw = wm / s;${FAR81 ? `
+  // (v0.8.1 looks, looks81.js) Once a lot is under about a pixel, both axes filtered by the footprint's longer side: the
+  // rows running away from the eye no longer stay as lines while the others average (one hatch over the far town). Low
+  // down only (k81: full to 1,500 m over the ground, none from 2,800 m): from FL100 the lots' texture was v0.7.9's gain
+  // and showed no hatch, and there it stays as it was.
+  lw = mix(lw, vec2(max(lw.x, lw.y)), smoothstep(0.3, 1.0, max(lw.x, lw.y)) * k81);` : ''}
   float roofs = f79Pulse(L.x, lw.x, duty.x) * f79Pulse(L.y, lw.y, duty.y);
   // The block's edge: a street round it (the map's axes, the lattice's lines).
   vec2 e = (loc + 200.0) / ${g1(FAR79_BLOCK)};
@@ -190,7 +200,8 @@ vec3 far79Town(vec2 fp, vec2 m, vec3 ground, float dens, float trees, float ctr,
   float edge = sfade - sfade * (1.0 - gx * f79Pulse(e.x + 0.5, wb.x / ${g1(FAR79_BLOCK)}, st)) * (1.0 - gy * f79Pulse(e.y + 0.5, wb.y / ${g1(FAR79_BLOCK)}, st));
   // The city's own park blotches and the cover's trees: no roofs under them.
   float park = smoothstep(0.45, 0.75, vnoise(m * 0.02 + 9.0));
-  // (v0.7.9, the view from 3,000 ft) The built-up ground's own 5 m grain (terrain.js's city: mix(.., .., tex2)) aliases
+${FAR81 ? `  park = mix(park, ${g1(PARK81_MEAN)}, smoothstep(20.0, 60.0, max(wm.x, wm.y)) * k81);        // (v0.8.1 looks) the 50 m blotches to their mean once under a few pixels: no grain
+` : ''}  // (v0.7.9, the view from 3,000 ft) The built-up ground's own 5 m grain (terrain.js's city: mix(.., .., tex2)) aliases
   // into grey speckle once a pixel covers more than a few metres: taken back to its mean there, so the town's own
   // structure below is what shows, not the speckle. (Its share under the city's park blotches is 1 - 0.35 park.)
   float gfade = smoothstep(3.0, 12.0, max(wm.x, wm.y));
@@ -226,7 +237,8 @@ vec3 far79Town(vec2 fp, vec2 m, vec3 ground, float dens, float trees, float ctr,
   float avs = smoothstep(0.30, 0.75, 0.55 * dd + 0.45 * nb + 0.6 * ctr);
   float avw = mix(0.025, 0.055, avs);
   vec2 avg = vec2(step(ihash(bc, 43u), 0.5), step(ihash(bc, 44u), 0.5));
-  vec2 avp = avg * vec2(f79Pulse(q.x / 400.0 + 0.5, wm.x / 400.0, avw), f79Pulse(q.y / 400.0 + 0.5, wm.y / 400.0, avw));
+${FAR81 ? `  vec2 wa81 = mix(wm, vec2(max(wm.x, wm.y)), smoothstep(40.0, 120.0, max(wm.x, wm.y)) * k81);   // (v0.8.1 looks) as the lots: no hatch of avenues far off
+  vec2 avp = avg * vec2(f79Pulse(q.x / 400.0 + 0.5, wa81.x / 400.0, avw), f79Pulse(q.y / 400.0 + 0.5, wa81.y / 400.0, avw));` : `  vec2 avp = avg * vec2(f79Pulse(q.x / 400.0 + 0.5, wm.x / 400.0, avw), f79Pulse(q.y / 400.0 + 0.5, wm.y / 400.0, avw));`}
   float avenue = 1.0 - (1.0 - avp.x) * (1.0 - avp.y);
   c = mix(c, ground * mix(0.55, 0.42, ctr), avenue * 0.9 * avs);
   c *= (0.76 + 0.48 * (0.5 * nb + 0.5 * nb2)) * mix(1.08, 0.90, dd);

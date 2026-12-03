@@ -604,8 +604,9 @@ export function createScorer() {
       // v0.8.0: a landing with the gear not all down, survived within the limits (Indestructible's has its own row above):
       // a row that says what kind of landing it was. No deduction when a gear failure was the cause; the gear simply
       // left up takes half, as a landing off a runway does.
+      // v0.8.1 (part 7): its rule reads "score halved" ("half" alone said nothing of what; the lead's pictures).
       const gear = td.indestructible ? null : gearLanding(td, scraped.filter((d) => d.t >= td.t - 10).map((d) => d.reason), collapsed.filter((d) => d.t >= td.t - 10));
-      if (gear) off(gear.short, gear.failure ? 'a failure' : 'not lowered', gear.failure ? 'no deduction' : 'half', gear.failure ? points : Math.floor(points / 2), gear.failure ? 0 : COST.gearUp);
+      if (gear) off(gear.short, gear.failure ? 'a failure' : 'not lowered', gear.failure ? 'no deduction' : 'score halved', gear.failure ? points : Math.floor(points / 2), gear.failure ? 0 : COST.gearUp);
       parts.push(...pens);
       const cost = parts.reduce((a, p) => a + p.cost, 0);
       result = { points, grade: grade(points), parts, cost: +cost.toFixed(4), touchdown: td, offRunway: !td.onRunway,

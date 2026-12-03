@@ -137,7 +137,7 @@ for (const type of TYPES) {
     assert.equal(g.failure, false);
     assert.ok(g.scraped.includes('engine strike'), `the nacelles scraped: ${g.scraped}`);
     const row = r.card.parts.find((p) => p.name === 'Gear up');
-    assert.equal(row.kind, 'penalty'); assert.equal(row.rule, 'half');
+    assert.equal(row.kind, 'penalty'); assert.equal(row.rule, 'score halved');   // v0.8.1 (part 7): was 'half', words added
     assert.ok(r.card.points <= 50, `half off: ${r.card.points}`);
     assert.ok(!r.card.parts.some((p) => p.name === 'Would have crashed'), 'no would-be crash: it was survived');
     assert.match(gearLine(r.card.gear), /Gear-up landing: on the engines/);

@@ -19,7 +19,9 @@ const V078 = {
 };
 const HELPER = fileURLToPath(new URL('./v079-towns-hash.mjs', import.meta.url));
 const terrain = (region, on) => {
-  const r = spawnSync(process.execPath, [HELPER], { encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined, FS_REGION: region === 'ea' ? '' : region, FS_TOWNS79: on ? '1' : '0' } });
+  const r = spawnSync(process.execPath, [HELPER], { encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined, FS_REGION: region === 'ea' ? '' : region, FS_TOWNS79: on ? '1' : '0',
+    // (v0.8.1: v0.8.1's terrain look switches off, so "off" is still v0.7.8's text; tests/v081-looks.test.mjs pins them)
+    FS_HARBOUR81: '0', FS_FAR81: '0' } });
   const m = /TOWNS79 (.*)/.exec(r.stdout + r.stderr);
   assert.ok(m, r.stdout + r.stderr);
   return JSON.parse(m[1]);

@@ -23,6 +23,83 @@ import { FINE_GLSL, setFineOrigin } from './finecover.js';   // v0.7.9: the 31 m
 import { countryAt } from './region.js';
 import { LIGHTS79, countryMeta } from './roadlights.js';
 
+// v0.8.1 part 4 (briefs/V0-8-1.md, "the even mesh away from the main roads"; ?mesh81=0, node FS_MESH81=0, gives
+// v0.8.0's text exactly; it rides on v0.7.9's lights: ?lights79=0 is v0.7.8's, as before): the streets off the arterials no longer one even mesh of dots across whole districts. Each
+// street of a block (its south and west edges, each inner path: one line of slots) takes its own lot, seeded by the
+// block and the line, weighted by the built-up cover: dark (more of them in the thin suburbs, few in the dense core),
+// or lit with a lamp at every slot, every 2nd or every 3rd (the sparser spacings more common where the cover is thin),
+// at its own brightness (0.6..1.4). The arterials (every fourth block edge, and the far rings' edges) keep every lamp.
+function lookSwitch81(q, env) {
+  try {
+    const s = (typeof location !== 'undefined' && location && location.search) || '';
+    const m = new RegExp(`[?&]${q}=([01])\\b`).exec(s);
+    if (m) return m[1] === '1';
+  } catch (e) { /* no location */ }
+  try { if (typeof process !== 'undefined' && process.env && process.env[env] === '0') return false; } catch (e) { /* no process */ }
+  return true;
+}
+export const MESH81 = lookSwitch81('mesh81', 'FS_MESH81');
+
+// glsl.js's ihash(ivec2, uint), in JS (for the tests).
+export function ihashJS(cx, cy, sd) {
+  let h = (Math.imul(cx | 0, 374761393) + Math.imul(cy | 0, 668265263) + Math.imul(sd >>> 0, 2246822519 | 0)) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
+  h = (h ^ (h >>> 16)) >>> 0;
+  return (h & 0xffffff) / 16777216;
+}
+// The rule, as the shader runs it (for the tests): does slot [x, y, kind] of block (bx, by) in ring lv stay lit, and
+// at what brightness? dense: the built-up cover (0..1). Returns 0 (dark) or the line's brightness factor.
+export function mesh81Light(bx, by, lv, slot, dense) {
+  const [x, y, kind] = slot;
+  if (kind > 2) return 1;
+  const southEdge = Math.abs(y + 0.5) < 0.01, westEdge = Math.abs(x + 0.5) < 0.01;
+  const art = (kind === 0 || kind === 2) && (lv >= 2 || (southEdge && ((by % 4) + 4) % 4 === 0) || (westEdge && ((bx % 4) + 4) % 4 === 0));
+  const alongX = Math.abs(Math.abs(y) - 0.5) < 0.01 || (kind === 1 && Math.abs(Math.abs(x) - 0.156) > 0.01);
+  const along = alongX ? x : y, across = alongX ? y : x;
+  const li = Math.floor((across + 0.5) * 16) + (alongX ? 0 : 32);
+  const lx = bx * 64 + li, ly = by * 64 + lv;
+  const bright = 0.6 + 0.8 * ihashJS(lx, ly, 84);
+  if (art) return bright;
+  const sparse = 1 - smooth(0.3, 0.85, dense);
+  if (ihashJS(lx, ly, 81) < (kind === 1 ? 0.3 : 0.12) + 0.35 * sparse) return 0;
+  const hk = ihashJS(lx, ly, 82);
+  const k = hk < 0.45 - 0.3 * sparse ? 1 : hk < 0.8 - 0.1 * sparse ? 2 : 3;
+  const si = Math.floor((along + 0.5) * 10 + 0.01);
+  return (si + Math.floor(ihashJS(lx, ly, 83) * 3)) % k === 0 ? bright : 0;
+}
+function smooth(a, b, x) { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); }
+const MESH81_PARTS = [
+  ['    if (dn < need) { hide(); return; }\n', (a) => a
+    + '    float lineI81 = 1.0;\n'
+    + '    if (kind <= 2.0) {\n'
+    + '      vec2 bp = position.xy;\n'
+    + '      bool sE81 = abs(bp.y + 0.5) < 0.01, wE81 = abs(bp.x + 0.5) < 0.01;\n'
+    + '      bool art81 = (kind == 0.0 || kind == 2.0) && (lv >= 2 || (sE81 && bc.y % 4 == 0) || (wE81 && bc.x % 4 == 0));\n'
+    + '      bool aX81 = abs(abs(bp.y) - 0.5) < 0.01 || (kind == 1.0 && abs(abs(bp.x) - 0.156) > 0.01);\n'
+    + '      float along81 = aX81 ? bp.x : bp.y, across81 = aX81 ? bp.y : bp.x;\n'
+    + '      ivec2 lk81 = bc * 64 + ivec2(int(floor((across81 + 0.5) * 16.0)) + (aX81 ? 0 : 32), lv);\n'
+    + '      lineI81 = 0.6 + 0.8 * ihash(lk81, 84u);\n'
+    + '      if (!art81) {\n'
+    + '        float sp81 = 1.0 - smoothstep(0.3, 0.85, dense);\n'
+    + '        if (ihash(lk81, 81u) < (kind == 1.0 ? 0.3 : 0.12) + 0.35 * sp81) { hide(); return; }\n'
+    + '        float hk81 = ihash(lk81, 82u);\n'
+    + '        int k81 = hk81 < 0.45 - 0.3 * sp81 ? 1 : hk81 < 0.8 - 0.1 * sp81 ? 2 : 3;\n'
+    + '        int si81 = int(floor((along81 + 0.5) * 10.0 + 0.01));\n'
+    + '        if ((si81 + int(floor(ihash(lk81, 83u) * 3.0))) % k81 != 0) { hide(); return; }\n'
+    + '      }\n'
+    + '    }\n'],
+  ['    I *= 0.6 + 0.4 * h2;\n', (a) => a + '    I *= lineI81;\n'],
+];
+// VERT with the v0.8.1 mesh splices (after lights79Vert's, if any).
+export function mesh81Vert(src) {
+  for (const [anchor, f] of MESH81_PARTS) {
+    const k = src.indexOf(anchor);
+    if (k < 0 || src.indexOf(anchor, k + 1) >= 0) throw new Error('citylights: mesh81 anchor not found once: ' + anchor.trim());
+    src = src.slice(0, k) + f(anchor) + src.slice(k + anchor.length);
+  }
+  return src;
+}
+
 export const LIGHT_BLOCK = 400;    // m, the finest ring's block (cities.js's BLOCK)
 export const LIGHT_HALF = 20;      // blocks each side of the camera, per ring
 export const LIGHT_LEVELS = 5;     // rings: ±8, 16, 32, 64, 128 km
@@ -307,7 +384,7 @@ export function createCityLights(scene, uniforms, chunks /* , { heightfield, air
   if (fine79 && !uniforms.uFineOrg) setFineOrigin(uniforms, { x: 0, y: 0 });   // (terrain.js sets it every frame)
   const u79 = LIGHTS79 ? { uCtr79: { value: new Float32Array(4 * LT79_BOXES) }, uLed79: { value: new THREE.Vector2(0.4, 0.5) } } : null;
   const vertexShader = `${chunks.UNIFORMS_GLSL}\n${chunks.NOISE_GLSL}\n${chunks.HEIGHT_GLSL}\n${chunks.ATMOS_GLSL}\n`
-    + (LIGHTS79 ? lights79Vert(VERT, fine79) : VERT).replace('${MAXR}', String(chunks.MAX_RUNWAYS));
+    + (LIGHTS79 ? (MESH81 ? mesh81Vert(lights79Vert(VERT, fine79)) : lights79Vert(VERT, fine79)) : VERT).replace('${MAXR}', String(chunks.MAX_RUNWAYS));   // (v0.8.1's mesh only over v0.7.9's lights)
   const rings = [];
   const list = [];
   for (let lv = 0; lv < LIGHT_LEVELS; lv++) {

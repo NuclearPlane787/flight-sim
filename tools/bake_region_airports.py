@@ -716,6 +716,13 @@ TWY_REF_REASONS['RJNK'] = ("OSM maps no taxiway ref at Komatsu: named from AIP J
 # drawn, each named by a map point inside it, with the reason. Only where a building stands in the way of the player's
 # own taxi routes and is not what the game would draw it as. Empty for every other airport.
 BUILDING_SKIP_AT = {}
+# v0.8.1 (routes, item 3): Gimhae's two passenger terminals are OSM multipolygon relations tagged aeroway=terminal
+# (4450291 the domestic, 4450292 the international), but OSM's aerodrome outline runs along the apron's edge in front of
+# them, so their centroids fall outside the area the buildings are read from and the file had no terminal: its sixteen
+# gates had no bridge. These relations are read although their centroid is outside (only these; no other building, and
+# nothing else of the area, changes). Empty for every other airport.
+BUILDING_KEEP_RELS = {'RKPK': (frozenset({4450291, 4450292}),
+                               "the passenger terminals (OSM relations 4450291, 4450292), outside OSM's aerodrome outline")}
 SHELTERS = {'RJNK': (frozenset({1435071180, 1435071181, 1435071184, 1435071185, 1435071186, 1435071187, 1435071188,
                                 1435071189, 1435071191, 1435071192, 1435071193, 1435071194, 1435071195, 1435071196,
                                 1435071197, 1435071198, 318940517, 318940521, 318940522, 318940529}), 9.0,
@@ -2711,6 +2718,8 @@ def bake(icao, wmm, oa_ap, oa_rw):
     n_shelters = 0
     skip_at, skip_why = BUILDING_SKIP_AT.get(icao, ((), ''))      # (v0.7.6: Lakenheath's only)
     n_skipped = 0
+    keep_rels, keep_why = BUILDING_KEEP_RELS.get(icao, (frozenset(), ''))   # (v0.8.1: Gimhae's only)
+    n_kept = 0
     for oid, from_way, tags, g in d['areas']:
         kind = tags.get('aeroway') if tags.get('aeroway') in ('terminal', 'hangar') else (
             'hangar' if tags.get('building') == 'hangar' else
@@ -2721,8 +2730,10 @@ def bake(icao, wmm, oa_ap, oa_rw):
         for p in shapely.get_parts(shapely.from_wkb(g)):
             xy = to_xy(p.exterior.coords)
             pp = Polygon(xy)
-            if not pp.centroid.within(area) or pp.area < (EU_MIN_BUILDING_M2 if EUROPE else 30):
+            kept = not from_way and oid in keep_rels
+            if (not pp.centroid.within(area) and not kept) or pp.area < (EU_MIN_BUILDING_M2 if EUROPE else 30):
                 continue
+            n_kept += kept and not pp.centroid.within(area)
             if EUROPE:      # v0.7.0: Europe's big fields, kept to East Asia's biggest JSON's size (EU_SIMPLIFY_M)
                 xy = np.asarray(pp.simplify(EU_SIMPLIFY_M).exterior.coords)
             if skip_at and any(pp.contains(Point(q)) for q in skip_at):
@@ -2734,6 +2745,8 @@ def bake(icao, wmm, oa_ap, oa_rw):
                                   name='' if EUROPE else (tags.get('name:en') or tags.get('name') or ''), points=pts(xy)))
     if n_shelters:
         est.append(('shelters', f'{n_shelters} at {shelter_h:.0f} m', shelter_why + ' (SHELTERS)'))
+    if n_kept:
+        est.append(('buildings read outside the area', f'{n_kept}', keep_why + ' (BUILDING_KEEP_RELS)'))
     if n_skipped:
         est.append(('buildings left out', f'{n_skipped} of {len(skip_at)} points', skip_why + ' (BUILDING_SKIP_AT)'))
     if icao in PAVE_JOIN:       # v0.7.8 marks (item 7): only the airports named in PAVE_JOIN

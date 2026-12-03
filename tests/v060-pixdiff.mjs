@@ -6,7 +6,9 @@
 // (|a-b| x amp per channel, clamped), on black; the same size as the inputs.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-const require = createRequire('/tmp/flight-sim/pw/');
+// v0.8.1: pngjs from Playwright's install in ~/Library/Caches/flight-sim/pw (the tools' home), else /tmp/flight-sim/pw.
+const PW_DIR = (await import('node:fs')).existsSync(`${(await import('node:os')).homedir()}/Library/Caches/flight-sim/pw/node_modules/pngjs`) ? `${(await import('node:os')).homedir()}/Library/Caches/flight-sim/pw/` : '/tmp/flight-sim/pw/';
+const require = createRequire(PW_DIR);
 const { PNG } = require('pngjs');
 
 export function pixdiff(a, b) {

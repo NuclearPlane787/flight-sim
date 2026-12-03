@@ -790,6 +790,16 @@ GROUPS['looks-079-eu-code'] = GROUPS['looks-079-eu'].filter((n) => !/rock/.test(
 GROUPS['looks-079-ea-code'] = ['trees78-peacepark-400', 'trees78-peacepark-1500'];
 GROUPS['looks-079-eu-data'] = GROUPS['looks-079-eu'].filter((n) => /rock/.test(n));   // (item 5: data, no switch)
 GROUPS['looks-079-ea-data'] = ['trees78-kanazawa-3000', 'trees78-kanazawa-1500'];     // (item 3: data, no switch)
+// v0.8.1 looks (part 6; ?harbour81=0, ?far81=0 for v0.8.0's): Barcelona's port and its coast patch's east edge
+// (x -152,230) from above and from the south-east (FS_REGION=europe, --q '&region=europe'), with LEBL-final and the
+// v0.7.9 far towns' views (tw79-*-3000).
+SHOTS['lk81-bcn-above'] = { q: lookXY(-154500, -626000, 20000, 0, -89), ms: EU_DAY };
+SHOTS['lk81-bcn-se'] = { q: lookXY(-153500, -627000, 3000, 315, -12), ms: EU_DAY };
+GROUPS['looks-081-eu'] = ['LEBL-final', 'lk81-bcn-above', 'lk81-bcn-se', 'eu-10000-barcelona', 'tw79-paris-3000', 'tw79-london-3000', 'tw79-paris-fl100'];
+// (the code review's second round: a wide river mouth for the harbour rule's depth, the Nakdong by Gimhae from 3,000 ft, looking south)
+SHOTS['lk81-nakdong'] = { q: look(35.16, 128.94, 3000, 180, -14), ms: DAY };
+GROUPS['looks-081-ea'] = ['tw79-seoul-3000', 'tw79-tokyo-3000'];
+GROUPS['looks-081-mouth'] = ['lk81-nakdong'];
 
 // The page's frame clock, replaced before the page runs.
 const INIT = () => {

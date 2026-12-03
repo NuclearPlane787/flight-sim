@@ -46,7 +46,25 @@ export function standList(airport, typeDef = null) {
 const RUNWAY_AS_TAXIWAY = { LIPZ: ['04L/22R'] };
 // v0.7.9 (taxi, part 4): the airports whose taxi-in goes to a stand's lead-in start where the route would end ahead of the
 // stand's nose and turn back (afterLanding): Lossiemouth's ramp spots.
-export const LEADIN_START = new Set(['EGQS']);
+// v0.8.1 (routes, item 2): widened airport by airport by the taxi-in check (tests/v079-taxi-routes.mjs before and after,
+// every taxi-in after a landing at 30 to 90 % along every end): an airport is in where every taxi-in the rule changes
+// still ends at the same stand, turns no sharper than before by over 5 degrees, runs no more metres along a runway and is
+// no more than 200 m longer, and some turn less. Left out (LEADIN_OUT, with the reason each failed):
+export const LEADIN_START = new Set(['EGQS',
+  'RJAA', 'RJSA', 'RJTT', 'RKJK', 'RKPC', 'RKSI', 'UHWW', 'ZBAA', 'ZBAD', 'ZKWS', 'ZSQD', 'ZYTL',
+  'EBBR', 'EDDH', 'EDDK', 'EDDL', 'EGCC', 'EGKK', 'EGLL', 'EGPF', 'EGPH', 'EHAM', 'EIDW', 'LEBL', 'LERT', 'LEST', 'LEZG',
+  'LFBO', 'LFLL', 'LFML', 'LFMN', 'LFPG', 'LFPO', 'LFRS', 'LIPZ', 'LIRF', 'LIRN', 'LKPR', 'LOWW', 'LPPT', 'LSGG', 'LSZH', 'LXGB']);
+export const LEADIN_OUT = {
+  RJFF: 'six taxi-ins to stand 58 turn sharper (144 to 161 degrees)',
+  ZSPD: "35L's taxi-ins turn sharper (143 to 155) and run 808 m along a runway where they ran 124",
+  ZSSS: "36R's and 18R's taxi-ins turn sharper (145 to 171, 137 to 157)",
+  LEMD: "14L's taxi-ins turn sharper (123 to 166)",
+  ZSYN: "04's taxi-ins to stand 20 go 581 m round to the lead-in's start",
+  ZYTX: "06's taxi-in to stand R9 goes 731 m round to the lead-in's start",
+  EDDF: 'taxi-ins to A28 and A30 go 496 to 549 m round to the lead-in\'s start',
+  RKPK: 'the three taxi-ins it changes turn no less',
+  ETAR: 'the eighteen taxi-ins it changes turn no less',
+};
 // v0.7.9 (part 4): the route after a pushback (reroute()). How far off the nose (degrees) a route's first leg of
 // over 3 m may point before the route is planned from further ahead; the steps and the reach along the nose's line;
 // how far a point there may lie from a taxiway; how much longer the way ahead may be than the way behind.
@@ -54,6 +72,9 @@ export const REROUTE_OFF_NOSE = 90, REROUTE_STEP_M = 25, REROUTE_REACH_M = 200, 
 // (A runway crossed counts as the router counts it, 400 m: taxi.js's RUNWAY_CROSS_PENALTY. Zurich's A03 to 14 goes
 // ahead across 10/28, 71 m shorter than the way behind that crossed nothing.)
 export const REROUTE_CROSS_M = 400;
+// v0.8.1 (routes, item 1): reroute()'s walk along the taxiways ahead of the nose (walkAhead): how far, the sharpest turn
+// at a junction it follows (degrees), and the most places it plans from.
+export const REROUTE_WALK_M = 300, REROUTE_WALK_TURN = 70, REROUTE_WALK_MAX = 40;
 const routeCost = (q) => q.lengthM + REROUTE_CROSS_M * (q.crossings ? q.crossings.length : 0);
 // Does a route double back early: a turn of over REROUTE_TURN_DEG onto a leg of over 3 m within its first `withinM`?
 // (Prague's stand 3 turns 120° from A1 onto AA's fillet 37 m ahead and the test pilot holds the pavement there; the
@@ -74,6 +95,23 @@ export function routeTurnsBack(r, withinM = REROUTE_TURN_M) {
     if (run > withinM) break;
   }
   return false;
+}
+// v0.8.1 (routes): the heading (radians) of the leg a route turns back onto (as routeTurnsBack), or null where it doesn't.
+export function turnBackHeading(r, withinM = REROUTE_TURN_M) {
+  const p = r && r.points;
+  if (!p || p.length < 3) return null;
+  let run = 0, last = null;
+  for (let i = 1; i < p.length; i++) {
+    const dx = p[i][0] - p[i - 1][0], dy = p[i][1] - p[i - 1][1], l = Math.hypot(dx, dy);
+    if (l > 3) {
+      const h = Math.atan2(dx, dy) / DEG;
+      if (last !== null && Math.abs(((h - last) % 360 + 540) % 360 - 180) > REROUTE_TURN_DEG) return h * DEG;
+      last = h;
+    }
+    run += l;
+    if (run > withinM) break;
+  }
+  return null;
 }
 export function routeOffNose(r, hdg) {
   const p = r && r.points;
@@ -154,7 +192,9 @@ export function createGateFlow({ sim, airports, findRunwayEnd = null, scene = nu
     get phase() { return phase; },
     get status() { return status; },
     get route() { return route; },
-    get points() { return route ? route.points : []; },
+    // v0.8.1: what the ND draws (main.js view.taxiRoute). Lined up / airborne ('departed') and at the stand ('arrived')
+    // the route is kept (saves, the stand's ref, afterLanding) but no longer drawn, as the ground line already isn't.
+    get points() { return route && phase !== 'departed' && phase !== 'arrived' ? route.points : []; },
     get stand() { return stand; },
     get pushback() { return pb; },
     get line() { return line; },
@@ -212,7 +252,27 @@ export function createGateFlow({ sim, airports, findRunwayEnd = null, scene = nu
       const p = r.points, q = p.find((pt) => dist(pt[0], pt[1], p[0][0], p[0][1]) > 3) || p[p.length - 1];
       prefer = Math.atan2(q[0] - p[0][0], q[1] - p[0][1]);
     }
-    pb = planPushback(g, { x: rx, y: ry, hdgGridDeg: stand.hdgGridDeg }, push, prefer, geoNow().WHEELBASE);
+    const pst = { x: rx, y: ry, hdgGridDeg: stand.hdgGridDeg };
+    pb = planPushback(g, pst, push, prefer, geoNow().WHEELBASE);
+    // v0.8.1 (routes, item 1): a route that starts down a stub of taxi line and turns straight back within
+    // REROUTE_TURN_M (Jeju's 6 to 25, Cheongju's 6L, Lisbon's 108) turned the nose down the stub, and the route after the
+    // pushback began behind it. There, where the route from the pushback's end leaves behind the nose or turns straight
+    // back, the pushback with the nose the way the route goes after its turn is planned too, and taken only where the
+    // route from its end leaves ahead and doesn't turn back. Every other pushback is as it was. (Tried at every stand
+    // whose pushback ends so, the other way along the line changed eight more pushbacks and mended none.)
+    const turnHdg = r ? turnBackHeading(r) : null;
+    if (turnHdg !== null) {
+      const ahead = 8 * geoNow().NOSE_X / A321_GEO.NOSE_X;
+      const bad = (p) => {
+        const [x, y, h] = pushbackPoses(pst, p.state).at(-1);
+        const q = routeFromStand(g, { x: x + Math.sin(h) * ahead, y: y + Math.cos(h) * ahead }, depEnd);
+        return !q || routeOffNose(q, h) > REROUTE_OFF_NOSE || routeTurnsBack(q);
+      };
+      if (bad(pb)) {
+        const pb2 = planPushback(g, pst, push, turnHdg, geoNow().WHEELBASE);
+        if (!bad(pb2)) pb = pb2;
+      }
+    }
     if (r) { r.kind = 'out'; r.stand = stand.ref; r.runway = depEnd.ident; r.textTo = `holding point${r.hold.ref ? ' ' + r.hold.ref : ''} for ${depEnd.ident}`; r.text = taxiText(r, r.textTo, airport); }
     show(r);
     phase = 'parked';
@@ -344,33 +404,98 @@ export function createGateFlow({ sim, airports, findRunwayEnd = null, scene = nu
           const lead = routeToStand(g, [p0.x, p0.y], p);
           if (!lead || lead.points.length < 2 || lead.lengthM > d * 1.5 + 20 || (lead.crossings && lead.crossings.length) || routeOffNose(lead, s.hdg) > REROUTE_OFF_NOSE) continue;
           if (routeCost(r2) + lead.lengthM > routeCost(r) + REROUTE_MORE_M) continue;
-          const a = lead.points[lead.points.length - 1], b = r2.points[0];
-          const points = [...lead.points, ...(Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.5 ? r2.points.slice(1) : r2.points)];
-          // (the code review's fourth look: a way that goes ahead and then doubles back through the next junction
-          // is no better than the turn it replaces: Cologne Bonn's B10 turned 154° at 104 m)
-          if (routeTurnsBack({ points }, REROUTE_TURN_M)) continue;
-          const refs = lead.refs.slice(), lens = (lead.refLens || lead.refs.map(() => 0)).slice();
-          (r2.refs || []).forEach((ref, k) => {
-            const m = (r2.refLens && r2.refLens[k]) || 0;
-            if (refs.length && refs[refs.length - 1] === ref) lens[lens.length - 1] += m; else { refs.push(ref); lens.push(m); }
-          });
-          // (A place where two taxiways meet belongs to either: "Inner, J, Inner, J" at Zurich's A03. A run under 40 m
-          // between two runs of one name is that junction, not a taxiway rolled along.)
-          // Only where the lead meets the route, and never a runway's run (a crossing is always named).
-          const seam = lead.refs.length;
-          for (let k = Math.max(1, seam - 1); k + 1 < refs.length && k <= seam; k++) {
-            if (refs[k - 1] === refs[k + 1] && lens[k] < 40 && !/^RWY /.test(refs[k])) { lens[k - 1] += lens[k] + lens[k + 1]; refs.splice(k, 2); lens.splice(k, 2); break; }
-          }
-          r2.points = points; r2.lengthM += lead.lengthM; r2.refs = refs; r2.refLens = lens;
-          return r2;
+          const j = join(lead, r2);
+          if (j) return j;
         }
         return null;
       };
-      r = plan(false) || plan(true) || r;
+      r = plan(false) || plan(true) || walkAhead(g, p0, s.hdg, r) || r;
     }
     Object.assign(r, { kind: 'out', stand: stand.ref, runway: depEnd.ident });
     r.textTo = `holding point${r.hold.ref ? ' ' + r.hold.ref : ''} for ${depEnd.ident}`; r.text = taxiText(r, r.textTo, airport);
     show(r);
+  }
+
+  // A lead (the way from the aircraft to a place ahead) and the route planned from that place, as one route; null where
+  // the two together turn back early. (v0.8.1: v0.7.9's join, taken out of reroute()'s plan() unchanged, for walkAhead.)
+  function join(lead, r2) {
+    const a = lead.points[lead.points.length - 1], b = r2.points[0];
+    const points = [...lead.points, ...(Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.5 ? r2.points.slice(1) : r2.points)];
+    // (the code review's fourth look: a way that goes ahead and then doubles back through the next junction
+    // is no better than the turn it replaces: Cologne Bonn's B10 turned 154° at 104 m)
+    if (routeTurnsBack({ points }, REROUTE_TURN_M)) return null;
+    const refs = lead.refs.slice(), lens = (lead.refLens || lead.refs.map(() => 0)).slice();
+    (r2.refs || []).forEach((ref, k) => {
+      const m = (r2.refLens && r2.refLens[k]) || 0;
+      if (refs.length && refs[refs.length - 1] === ref) lens[lens.length - 1] += m; else { refs.push(ref); lens.push(m); }
+    });
+    // (A place where two taxiways meet belongs to either: "Inner, J, Inner, J" at Zurich's A03. A run under 40 m
+    // between two runs of one name is that junction, not a taxiway rolled along.)
+    // Only where the lead meets the route, and never a runway's run (a crossing is always named).
+    const seam = lead.refs.length;
+    for (let k = Math.max(1, seam - 1); k + 1 < refs.length && k <= seam; k++) {
+      if (refs[k - 1] === refs[k + 1] && lens[k] < 40 && !/^RWY /.test(refs[k])) { lens[k - 1] += lens[k] + lens[k + 1]; refs.splice(k, 2); lens.splice(k, 2); break; }
+    }
+    r2.points = points; r2.lengthM += lead.lengthM; r2.refs = refs; r2.refLens = lens;
+    return r2;
+  }
+
+  // v0.8.1 (routes, item 1): reroute()'s third try, where both passes along the nose's straight line found nothing. The
+  // nose's line leaves a curving taxiway within a step or two (Toulouse's E10: 15.1 m off at 25 m, where the search
+  // stopped), and a lead found by the router can run round a block (Hamburg's 01A: 119 m to a place 50 m ahead). Here
+  // the way ahead is walked along the taxiways themselves: from where the nose meets the graph, along the edge the nose
+  // points down and on through each junction by the branches within REROUTE_WALK_TURN of the way it was going, never
+  // onto a runway, to REROUTE_WALK_M. Each node passed is a place to plan from, its walk the lead; of the joined routes
+  // that leave within REROUTE_OFF_NOSE of the nose and don't turn back, the cheapest (first with no more runway
+  // crossings than the way behind, then any) within REROUTE_MORE_M of the way behind.
+  function walkAhead(g, p0, hdg, r) {
+    const sn = snapToGraph(g, p0.x, p0.y);
+    if (!sn || sn.d > REROUTE_SNAP_M || sn.edge.runway) return null;
+    const N = g.nodes, e0 = sn.edge, A = N[e0.a], B = N[e0.b];
+    const fx = Math.sin(hdg), fy = Math.cos(hdg);
+    const toB = (B.x - A.x) * fx + (B.y - A.y) * fy >= 0;   // which end of the edge lies ahead of the nose
+    const first = toB ? e0.b : e0.a, d0 = toB ? (1 - sn.t) * e0.lengthM : sn.t * e0.lengthM;
+    const cands = [];
+    // depth-first, every branch within the turn limit; a path visits a node once
+    const go = (n, pts, edges, len, h, seen) => {
+      if (cands.length >= REROUTE_WALK_MAX) return;
+      if (len >= 10) cands.push({ n, pts, edges, len });
+      for (const e of N[n].edges) {
+        if (e.dead || e.runway || e.axis) continue;
+        const m = e.a === n ? e.b : e.a;
+        if (seen.has(m) || len + e.lengthM > REROUTE_WALK_M) continue;
+        const h2 = Math.atan2(N[m].x - N[n].x, N[m].y - N[n].y);
+        if (e.lengthM > 1 && Math.abs(wrap(h2 - h)) > REROUTE_WALK_TURN * DEG) continue;
+        go(m, [...pts, [N[m].x, N[m].y]], [...edges, e], len + e.lengthM, e.lengthM > 1 ? h2 : h, new Set(seen).add(m));
+      }
+    };
+    const h1 = d0 > 1 ? Math.atan2(N[first].x - sn.x, N[first].y - sn.y) : hdg;
+    if (Math.abs(wrap(h1 - hdg)) > REROUTE_OFF_NOSE * DEG) return null;
+    go(first, [[sn.x, sn.y], [N[first].x, N[first].y]], [e0], d0, h1, new Set([first]));
+    const lim = routeCost(r) + REROUTE_MORE_M, nx = (r.crossings || []).length;
+    let best = [null, null];   // [no more crossings, any]
+    for (const c of cands) {
+      const r2 = routeFromStand(g, { x: N[c.n].x, y: N[c.n].y }, depEnd);
+      if (!r2 || r2.points.length < 2) continue;
+      const cost = routeCost(r2) + c.len;
+      if (cost > lim) continue;
+      const pass = (r2.crossings || []).length > nx ? 1 : 0;
+      if (best[pass] && best[pass].cost <= cost) continue;
+      // the lead's names and runs, as the router gives them
+      const refs = [], refLens = [];
+      for (const e of c.edges) {
+        if (!e.ref) continue;
+        if (refs[refs.length - 1] !== e.ref) { refs.push(e.ref); refLens.push(0); }
+        refLens[refLens.length - 1] += e === e0 ? d0 : e.lengthM;
+      }
+      const pts = c.pts.filter((p, i) => i === 0 || Math.hypot(p[0] - c.pts[i - 1][0], p[1] - c.pts[i - 1][1]) > 0.5);
+      const j = join({ points: pts, refs, refLens, lengthM: c.len }, r2);
+      // (and no turn back within REROUTE_TURN_M past the walk's end either: a walk down a stub that turns round at its
+      // end only moves the hairpin further on)
+      if (!j || routeOffNose(j, hdg) > REROUTE_OFF_NOSE || routeTurnsBack(j, c.len + REROUTE_TURN_M)) continue;
+      best[pass] = { cost, j };
+    }
+    return (best[0] || best[1] || {}).j || null;
   }
 
   function linedUp(s) {
@@ -561,7 +686,7 @@ export function createGateFlow({ sim, airports, findRunwayEnd = null, scene = nu
     // route went to that line, then turned back along the lead-in to its start, a hairpin. Where the route's end and the
     // lead-in meet so (more than 10 m apart, a turn of more than 120 degrees), the route goes to the lead-in's start.
     // Only at the airports in LEADIN_START: the same rule everywhere would change about 600 taxi-ins at 53 airports
-    // (measured with tests/v079-taxi-routes.mjs), a change for a later version to check airport by airport.
+    // (measured with tests/v079-taxi-routes.mjs); v0.8.1 checked it airport by airport and took 43 more (LEADIN_OUT: the 9 not).
     if (rule && LEADIN_START.has(ap.icao)) {
       const L0 = leadIn(st), E = r.points[r.points.length - 1];
       const hairpin = (P) => {

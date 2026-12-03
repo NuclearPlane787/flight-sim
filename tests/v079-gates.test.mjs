@@ -177,7 +177,8 @@ test('31 more gates are bridged, each new bridge clear of its own aircraft, of e
     }
   }
   assert.equal(gates, 2480);
-  assert.equal(old, 2299, 'the gates v0.7.8 bridged, by its own rules');
+  // (v0.8.1, routes item 3: Gimhae's sixteen gates, bridged since its terminals are in its file, by v0.7.8's rules. Was 2299.)
+  assert.equal(old, 2299 + 16, 'the gates v0.7.8 bridged, by its own rules');
   assert.deepEqual([long, elbow], [4, 27]);
   assert.equal(by.EGLL, 1); assert.ok(by.RKSI === 3 && by.LFPG === 3 && by.ZSQD === 1);
 });

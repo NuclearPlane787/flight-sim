@@ -315,13 +315,15 @@ export function createLiveryTextures(fuseTop, windows = [], registration = REGIS
 // windows: the left-side outlines from cockpit-windows.js.
 export const COCKPIT_ALPHA_X = [16.6, 21.0];
 export const cockpitAlphaV = (thetaDeg) => thetaDeg / 180;
-export function createCockpitAlpha(windows) {
+export function createCockpitAlpha(windows, w = 2048, h = 2048, blurPx = 0) {   // (v0.8.1: w, h, blurPx; cockpit.js's own)
   const [x0, x1] = COCKPIT_ALPHA_X;
   const c = document.createElement('canvas');
-  c.width = 2048; c.height = 2048;
+  c.width = w; c.height = h;
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
   ctx.fillStyle = '#000';
+  // v0.8.1: a soft edge (a blur of a texel or two) makes the alpha test's 0.5 line run smoothly between texels.
+  if (blurPx > 0) ctx.filter = `blur(${blurPx}px)`;
   for (const mirror of [false, true]) for (const w of windows) {
     ctx.beginPath();
     w.forEach(([x, th], i) => {

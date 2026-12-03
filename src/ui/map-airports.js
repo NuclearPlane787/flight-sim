@@ -87,15 +87,18 @@ function build(apt) {
 //   spacing: px along a line between its names (the first half that in), view: { x0, y0, x1, y1 } on the screen.
 // The same text isn't placed again within `spacing` px of itself (OSM splits a taxiway into many ways).
 // Returns [{ text, x, y, box }] (x, y the name's centre). `taken` is added to.
-export function placeAlong(lines, { toScreen, measure, h = 15, spacing = NAME_SPACING_PX, view, taken = [], pad = 8 }) {
+// v0.8.1 (map names): `maxTexts` caps the distinct names placed (lines past it whose text isn't placed yet are passed
+// over), `gap` keeps that many px clear round each name's box (0, the default, is v0.8.0's).
+export function placeAlong(lines, { toScreen, measure, h = 15, spacing = NAME_SPACING_PX, view, taken = [], pad = 8, maxTexts = Infinity, gap = 0 }) {
   const out = [], seen = new Map(), P = [0, 0], Q = [0, 0];
   const free = (b) => {
-    for (const q of taken) if (!(b.x1 < q.x0 || b.x0 > q.x1 || b.y1 < q.y0 || b.y0 > q.y1)) return false;
+    for (const q of taken) if (!(b.x1 + gap < q.x0 || b.x0 - gap > q.x1 || b.y1 + gap < q.y0 || b.y0 - gap > q.y1)) return false;
     return true;
   };
   for (const L of lines) {
     const pts = L.pts;
     if (!pts || pts.length < 2) continue;
+    if (seen.size >= maxTexts && !seen.has(L.text)) continue;
     // (a way shorter than the spacing gets one try, at its middle: OSM cuts a taxiway into short ways at its junctions)
     let total = 0;
     toScreen(pts[0][0], pts[0][1], P);
@@ -140,4 +143,23 @@ export function placeAt(items, { toScreen, measure, h = 12, view, taken = [] }) 
     taken.push(b); out.push({ text: it.text, x, y });
   }
   return out;
+}
+
+// v0.8.1 (map names, Shane's v0.8.1 part 5): Haneda and Frankfurt map a hundred-odd named taxiways each, too many to
+// write at once. The names in order of their taxiway's importance: a name's rank is the summed length (map m) of all
+// its ways (OSM cuts one taxiway into many), so the long parallels to the runways come first and the short links
+// last; within a name its longest way first (a name's first box sits where it reads best). Pure: node tests it.
+export function rankNames(names) {
+  const len = (pts) => { let s = 0; for (let i = 1; i < pts.length; i++) s += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); return s; };
+  const tot = new Map(), own = new Map();
+  for (const n of names) { const l = len(n.pts); own.set(n, l); tot.set(n.text, (tot.get(n.text) || 0) + l); }
+  return names.slice().sort((a, b) => (tot.get(b.text) - tot.get(a.text)) || (a.text < b.text ? -1 : a.text > b.text ? 1 : 0) || (own.get(b) - own.get(a)));
+}
+// How many distinct names a view writes, and the px kept clear round each, by zoom (metres a pixel): from 9 m a pixel
+// (where names begin) only the main dozen, more as it zooms in, all of them from 1.5 m a pixel.
+export function namesCap(mpp) {
+  if (mpp > 6) return { maxTexts: 10, gap: 10, spacing: NAME_SPACING_PX * 2 };
+  if (mpp > 3) return { maxTexts: 22, gap: 8, spacing: NAME_SPACING_PX * 1.5 };
+  if (mpp > 1.5) return { maxTexts: 45, gap: 6, spacing: NAME_SPACING_PX };
+  return { maxTexts: Infinity, gap: 4, spacing: NAME_SPACING_PX };
 }

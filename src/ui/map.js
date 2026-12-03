@@ -18,7 +18,7 @@ import { smoothOutline, traceClipped } from './map-outline.js';
 import { buildCountries, traceBorders, layoutNames } from './map-countries.js';
 import { loadRelief, RELIEF_BANDS, POLDER_RGB } from './map-relief.js';
 import { airportKind } from '../world/regions.js';
-import { groundShapes, placeAlong, placeAt, GROUND, GROUND_MPP } from './map-airports.js';
+import { groundShapes, placeAlong, placeAt, rankNames, namesCap, GROUND, GROUND_MPP } from './map-airports.js';
 
 const PRED = '#c6ff2e';      // the predicted path: bright lime
 // v0.7.9 (map): the switch for the map's v0.7.9 looks, on by default and read once, at import, as apron.js's lookSwitch():
@@ -34,6 +34,14 @@ function lookSwitch(q, env) {
   return true;
 }
 export const MAP79 = lookSwitch('map79', 'FS_MAP79');
+// v0.8.1 (map names): the taxiways' names ranked (the long ones first), capped by zoom and spaced (map-airports.js
+// rankNames(), namesCap()). ?mapnames81=0 on the page, FS_MAPNAMES81=0 in node: v0.8.0's names.
+export const MAPNAMES81 = lookSwitch('mapnames81', 'FS_MAPNAMES81');
+// v0.8.1 (map labels): the lesser label gives way. A runway end's name and course is not written where its box hits an
+// airport's label or an end's label already written; "15 NM FINAL" also keeps off the runways' end labels and the
+// map's panels. ?maplabels81=0 on the page, FS_MAPLABELS81=0 in node: v0.8.0's.
+export const MAPLABELS81 = MAP79 && lookSwitch('maplabels81', 'FS_MAPLABELS81');   // (?map79=0 keeps v0.7.8's calls whole)
+const boxHit = (b, list) => list.some((q) => !(b.x1 <= q.x0 || b.x0 >= q.x1 || b.y1 <= q.y0 || b.y0 >= q.y1));
 // v0.7.9 (map), item 2 (Shane: "maybe military bases should be a different color to denote them as such"): the five pure
 // bases' labels, dots and runways in amber (regions.js airportKind() 'base'), apart from the airports' cyan, the
 // destination's magenta (which still wins) and the predicted path's lime; the four joint fields keep the cyan with a
@@ -124,6 +132,7 @@ export function createMap(root, { airports, coast, urban } = {}) {
     _devScreen(x, y) { const r = canvas.getBoundingClientRect(); return [r.left + X(x), r.top + Y(y)]; },
     _devConfirm(f) { const i = Math.floor(clamp(f, 0, 1) * (ahead().length - 1)); const s = ahead()[i]; if (s) showConfirm(s); },
     // Dev hooks (v0.6.0): centre the view on a map point at a scale; time n full draws (ms each).
+    _devLabelBoxes() { return { airports: [...labelLayout().values()].map((b) => ({ x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 })), runways: MAPLABELS81 ? rwyDrawn.slice() : rwyAll.slice(), final: finalBox }; },   // v0.8.1 (map labels)
     _devView(x, y, mPerPx) { cx = x; cy = y; k = 1 / mPerPx; layoutSig = ''; placeSig = ''; if (isOpen) draw(); },
     _devPlaces() { return urbanL && CITY_AREAS ? placeLayout().map((p) => ({ name: p.name, x: p.x, y: p.y, pop: p.pop })) : []; },   // v0.6.3: the names written now
     // v0.7.4: switch the new layers off and on again, for timing ({ relief, countries, terminals } as booleans)
@@ -320,7 +329,9 @@ export function createMap(root, { airports, coast, urban } = {}) {
         for (const a of airportList(airports)) { const [ox, oy] = originOf(a); boxes.push({ x0: X(ox) - 6, y0: Y(oy) - 6, x1: X(ox) + 6, y1: Y(oy) + 6 }); }
         const spots = [[fxs + 6, fys], [fxs - 6 - tw, fys], [fxs - tw / 2, fys - 12], [fxs - tw / 2, fys + 12], [fxs + 6, fys - 14], [fxs - 6 - tw, fys + 14]];
         for (const d of [28, 44]) spots.push([fxs + 6, fys + d], [fxs + 6, fys - d], [fxs - 6 - tw, fys + d], [fxs - 6 - tw, fys - d], [fxs - tw / 2, fys + d], [fxs - tw / 2, fys - d]);
+        if (MAPLABELS81) boxes.push(...rwyDrawn, ...overlayBoxes());   // v0.8.1: and off the runways' end labels and the panels
         const spot = spots.find(([x, y]) => boxes.every((q) => x + tw < q.x0 || x > q.x1 || y + 7 < q.y0 || y - 7 > q.y1));
+        finalBox = spot ? { x0: spot[0], x1: spot[0] + tw, y0: spot[1] - 7, y1: spot[1] + 7 } : null;
         if (spot) ctx.fillText('15 NM FINAL', spot[0], spot[1]);   // (nowhere free: the fix's dot alone, never over a label)
       }
       const wps = view.waypoints || route.waypoints;
@@ -621,6 +632,8 @@ export function createMap(root, { airports, coast, urban } = {}) {
   function drawAirportsRegion() {
     const list = airportList(airports), lay = labelLayout();
     const vbox = { x0: cx - W / 2 / k, x1: cx + W / 2 / k, y0: cy - H / 2 / k, y1: cy + H / 2 / k };
+    rwyDrawn = []; rwyAll = []; finalBox = null;
+    const layBoxes = MAPLABELS81 ? [...lay.values()] : null;   // (built once a draw: the code review's 4th)
     if (MAP79) drawGround(list, vbox);   // v0.7.9: the aprons, taxiways and hold bars, under the terminals and runways
     drawTerminals(list, vbox);
     drawTerminalLabels(list, vbox);
@@ -629,14 +642,18 @@ export function createMap(root, { airports, coast, urban } = {}) {
       const kind = kindOf(apt);
       ctx.lineCap = 'butt';
       let longest = 0;
-      for (const rw of rws) {
+      // v0.8.1 (the code review's 4th): with the labels giving way, the destination's runway comes first and its end's
+      // label is always written, so the others give way to it.
+      const dst = MAPLABELS81 && view?.dest ? view.dest : null;
+      const order = dst && rws.some((r) => r.ends.includes(dst)) ? [...rws].sort((r1, r2) => (r2.ends.includes(dst) ? 1 : 0) - (r1.ends.includes(dst) ? 1 : 0)) : rws;
+      for (const rw of order) {
         const [a, b] = rw.ends;
         longest = Math.max(longest, Math.hypot(b.x - a.x, b.y - a.y) * k);
         ctx.strokeStyle = kind === 'base' ? KIND_COLOR.baseRunway : '#d8d8d8'; ctx.lineWidth = Math.max(2.5, (rw.widthM || 45) * k);
         ctx.beginPath(); ctx.moveTo(X(a.x), Y(a.y)); ctx.lineTo(X(b.x), Y(b.y)); ctx.stroke();
         if (k > 0.012) { // closer in than Korea's 0.004: Pudong's and Haneda's parallels pile up
           ctx.fillStyle = C.white; ctx.font = font(11); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-          for (const [e, o] of [[a, b], [b, a]]) {
+          for (const [e, o] of (b === dst ? [[b, a], [a, b]] : [[a, b], [b, a]])) {
             const L = Math.hypot(o.x - e.x, o.y - e.y) || 1;
             // v0.7.4 (second pass): the label block (the name, and closer in the course under it) placed beyond the end
             // along the runway's axis, far enough that the block's box (half its width or height, whichever the axis
@@ -646,6 +663,12 @@ export function createMap(root, { airports, coast, urban } = {}) {
             const reach = Math.min(Math.abs(ux) > 1e-6 ? bw / 2 / Math.abs(ux) : Infinity, Math.abs(uy) > 1e-6 ? bh / 2 / Math.abs(uy) : Infinity);
             const dpx = reach + Math.max(5, (rw.widthM || 45) * k / 2) + 3;
             const lx = X(e.x) + ux * dpx, ly = Y(e.y) + uy * dpx;
+            const rb = { x0: lx - bw / 2, x1: lx + bw / 2, y0: ly - bh / 2, y1: ly + bh / 2 };
+            rwyAll.push(rb);   // (every end's box, written or not: the dev hook's)
+            if (MAPLABELS81) {   // v0.8.1: give way to the airports' labels and the ends' labels already written
+              if (e !== dst && (boxHit(rb, rwyDrawn) || boxHit(rb, layBoxes))) continue;
+              rwyDrawn.push(rb);
+            }
             if (two) {
               ctx.fillText(e.ident, lx, ly - 6);
               ctx.fillText(courseText(runwayCourseMag(e, o)) + '°', lx, ly + 6);   // v0.7.4: the end's course to 0.1° magnetic under its name
@@ -739,6 +762,7 @@ export function createMap(root, { airports, coast, urban } = {}) {
     }
   }
   let groundSig = '', groundNames = [], groundStands = [];
+  let rwyDrawn = [], rwyAll = [], finalBox = null;   // v0.8.1 (map labels): the runway ends' label boxes written this draw, the final's
   const NAME_FONT = font(11, true), STAND_FONT = font(10);
   const textW = new Map();
   const widthOf = (t, f) => { const key = f + '|' + t; let w = textW.get(key); if (w === undefined) { ctx.font = f; w = ctx.measureText(t).width; textW.set(key, w); } return w; };
@@ -769,7 +793,9 @@ export function createMap(root, { airports, coast, urban } = {}) {
     }
     const lines = [];
     for (const apt of list) for (const n of groundShapes(apt).names) lines.push({ text: n.ref, pts: n.pts });
-    groundNames = placeAlong(lines, { toScreen, measure: (t) => widthOf(t, NAME_FONT), h: 15, view, taken });
+    groundNames = MAPNAMES81
+      ? placeAlong(rankNames(lines), { toScreen, measure: (t) => widthOf(t, NAME_FONT), h: 15, view, taken, ...namesCap(mpp) })
+      : placeAlong(lines, { toScreen, measure: (t) => widthOf(t, NAME_FONT), h: 15, view, taken });
   }
   function drawGroundNames() {
     groundLayout();

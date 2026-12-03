@@ -92,9 +92,13 @@ export function normalizeWeather(s) {
       // (frontT0 and frontM, the code review's first finding: the sim time the speed was set at and how far the front
       // had come by then, so that a front set or stopped in flight goes on from where it is. Each absent when 0.)
       const fk = clamp(num(s.ends.frontKt, 0), -FRONT_KT_MAX, FRONT_KT_MAX), fm = num(s.ends.frontM, 0), t0 = Math.max(0, num(s.ends.frontT0, 0));
+      // (v0.8.1: frontHist, the front's earlier segments, so a rewind past a change of speed reads the front as it
+      // was then: see frontMetres(). Absent when empty; with it, frontT0 is kept even for a front standing still.)
+      const fh = normFrontHist(s.ends.frontHist, t0);
       if (fk !== 0) o.ends.frontKt = fk;
       if (fm !== 0) o.ends.frontM = fm;
-      if (fk !== 0 && t0 > 0) o.ends.frontT0 = t0;
+      if ((fk !== 0 || fh.length) && t0 > 0) o.ends.frontT0 = t0;
+      if (fh.length) o.ends.frontHist = fh;
     }
   }
   return o;
@@ -127,15 +131,44 @@ export const hasTwoEnds = (s) => !!(s && s.dep && s.ends);
 // it had come by then (withFront() sets both), so setting a speed an hour into a flight starts the front moving
 // from where it stands, and "Still" leaves it where it has come to. A moved destination keeps the metres.
 export const FRONT_KT_MAX = 60;
+// v0.8.1 (briefs/V0-8-1.md part 3): a rewind keeps the weather as it is now, so a front whose speed was changed
+// later than the moment rewound to must still read as it was then. `frontHist` holds the earlier segments, oldest
+// first, each { t0, m, kt }: from sim time t0 the front stood m metres along and moved at kt (each segment until the
+// next one's t0; the last until the current frontT0). Still a function of place and time alone: the live sim, the
+// predicted path and a restore read the same front. Plain JSON in the settings (a save carries it), at most
+// FRONT_HIST_MAX segments (the oldest dropped: before the oldest kept, the front stands where that one starts, as
+// every front did before its frontT0 in v0.7.9). Absent: v0.7.9's front to the bit.
+export const FRONT_HIST_MAX = 16;
+function normFrontHist(h, t0) {
+  if (!Array.isArray(h)) return [];
+  const out = [];
+  for (const g of h) {
+    if (!g || typeof g !== 'object') continue;
+    const s = { t0: Math.max(0, num(g.t0, 0)), m: num(g.m, 0), kt: clamp(num(g.kt, 0), -FRONT_KT_MAX, FRONT_KT_MAX) };
+    if (!(s.t0 < t0) || (out.length && !(s.t0 > out[out.length - 1].t0))) continue;   // in time order, before now's
+    const o = { t0: s.t0 };
+    if (s.m !== 0) o.m = s.m;
+    if (s.kt !== 0) o.kt = s.kt;
+    out.push(o);
+  }
+  return out.slice(-FRONT_HIST_MAX);
+}
+const hasFront = (e) => !!(e && (e.frontKt || e.frontM || (e.frontHist && e.frontHist.length)));
 // How far the front has come by time t, in metres along the route (positive toward the departure).
 export function frontMetres(e, t = 0) {
-  if (!e || (!e.frontKt && !e.frontM)) return 0;
-  const dt = Number.isFinite(t) ? Math.max(0, t - (e.frontT0 || 0)) : 0;
+  if (!hasFront(e)) return 0;
+  const T0 = e.frontT0 || 0, h = e.frontHist;
+  if (h && h.length && Number.isFinite(t) && t < T0) {
+    let g = h[0];
+    for (const x of h) if (x.t0 <= t) g = x; else break;
+    return (g.m || 0) + (g.kt ? g.kt * KT * Math.max(0, t - g.t0) : 0);
+  }
+  const dt = Number.isFinite(t) ? Math.max(0, t - T0) : 0;
   return (e.frontM || 0) + (e.frontKt ? e.frontKt * KT * dt : 0);
 }
 // ... and as a fraction of the route's length (added to a point's place along it).
 export function frontShift(e, t = 0) {
-  if (!e || (!e.frontKt && !e.frontM)) return 0;
+  if (!hasFront(e)) return 0;
   const L = Math.hypot(e.bx - e.ax, e.by - e.ay);
   return L > 1 ? frontMetres(e, t) / L : 0;
 }
@@ -144,7 +177,7 @@ export function blendWeight(e, x, y, t = 0) {
   const dx = e.bx - e.ax, dy = e.by - e.ay, L2 = dx * dx + dy * dy;
   if (!(L2 > 1)) return 0;   // (one place for both: the departure's)
   let f = ((x - e.ax) * dx + (y - e.ay) * dy) / L2;
-  if (e.frontKt || e.frontM) f += frontShift(e, t);
+  if (hasFront(e)) f += frontShift(e, t);
   return f <= 1 / 3 ? 0 : f >= 2 / 3 ? 1 : smooth((f - 1 / 3) * 3);
 }
 // The settings with the front's speed set (kt, see blendWeight()) at sim time `t`: the front goes on from where it
@@ -152,7 +185,13 @@ export function blendWeight(e, x, y, t = 0) {
 export function withFront(s, kt, t = 0) {
   if (!hasTwoEnds(s)) return s;
   const at = Number.isFinite(t) ? Math.max(0, t) : 0;
-  return normalizeWeather({ ...s, ends: { ...s.ends, frontKt: kt, frontM: frontMetres(s.ends, at), frontT0: at } });
+  // v0.8.1: the segment it ends goes to the history (with those before it), so a rewind to before `at` reads the front
+  // as it was; set at an earlier time than the last change (after a rewind), the later segments are another future
+  // and go. A segment that never moved the front (the first, still at 0) is left out.
+  const e = s.ends, hist = [], T0 = e.frontT0 || 0;
+  for (const g of e.frontHist || []) if (g.t0 < at) hist.push(g);
+  if (T0 < at && (e.frontKt || e.frontM || hist.length)) hist.push({ t0: T0, m: e.frontM || 0, kt: e.frontKt || 0 });
+  return normalizeWeather({ ...s, ends: { ...e, frontKt: kt, frontM: frontMetres(e, at), frontT0: at, frontHist: hist } });
 }
 export const frontKtOf = (s) => (hasTwoEnds(s) && s.ends.frontKt) || 0;
 
@@ -170,9 +209,9 @@ export function endWeather(s, end) {
 export function withEndWeather(s, end, w, ends) {
   let e = validEnds(ends) ? ends : s && s.ends;
   // v0.7.9: the front stays with the route
-  if (e && e.frontKt === undefined && e.frontM === undefined && s && s.ends && (s.ends.frontKt || s.ends.frontM)) {
+  if (e && e.frontKt === undefined && e.frontM === undefined && e.frontHist === undefined && s && s.ends && hasFront(s.ends)) {
     e = { ...e };
-    for (const k of ['frontKt', 'frontM', 'frontT0']) if (s.ends[k]) e[k] = s.ends[k];
+    for (const k of ['frontKt', 'frontM', 'frontT0', 'frontHist']) if (s.ends[k]) e[k] = s.ends[k];   // (v0.8.1: its history)
   }
   const one = normalizeWeather(w);
   const other = normalizeWeather(endWeather(s, end === 'dep' ? 'dest' : 'dep'));
@@ -512,10 +551,10 @@ function compileTwoEnds(s) {
   const { dep, ends, ...dest } = s;
   const A = compileWeather(dep), B = compileWeather(dest);
   const e = { ax: ends.ax, ay: ends.ay, bx: ends.bx, by: ends.by };
-  for (const k of ['frontKt', 'frontM', 'frontT0']) if (ends[k]) e[k] = ends[k];   // v0.7.9
+  for (const k of ['frontKt', 'frontM', 'frontT0', 'frontHist']) if (ends[k]) e[k] = ends[k];   // v0.7.9 (v0.8.1: frontHist)
   // (v0.7.9, the code review's second finding: under a front the weights change with the clock, so each burst keeps
   // its own strength and its end, none is dropped, and the scan weighs them at its own time: burstLambda().)
-  const front = !!(e.frontKt || e.frontM);
+  const front = hasFront(e);
   const weigh = (list, mine) => list.map((b) => {
     const k = blendWeight(e, b.x, b.y);
     const o = { ...b, lambda: b.lambda * (mine === 'dep' ? 1 - k : k) };

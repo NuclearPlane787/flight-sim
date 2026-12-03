@@ -44,23 +44,24 @@ test('A321 engine fire: ENG 1 FIRE, a warning with the CRC, its steps in order, 
   const a = alertsOf(sim);
   assert.equal(a.length, 1);
   assert.equal(a[0].id, 'fire-0'); assert.equal(a[0].level, 'warning'); assert.equal(a[0].aural, 'crc'); assert.equal(a[0].title, 'ENG 1 FIRE');
-  assert.deepEqual(a[0].steps.map((s) => s.kind), ['fly', 'switch', 'switch', 'switch', 'note', 'switch', 'note']);
-  assert.match(a[0].steps[0].text, /^THR LEVER 1/); assert.match(a[0].steps[1].text, /^ENG MASTER 1 .* OFF$/);
-  assert.match(a[0].steps[2].text, /FIRE P\/B .* PUSH/); assert.match(a[0].steps[3].text, /^AGENT 1/);
-  assert.match(a[0].steps[5].text, /^IF FIRE AFTER 30 S: AGENT 2/); assert.equal(a[0].steps[6].text, 'LAND ASAP');
+  // v0.8.1 (part 7): the rudder's note second, after the thrust lever's line (in flight), every index after it one on.
+  assert.deepEqual(a[0].steps.map((s) => s.kind), ['fly', 'note', 'switch', 'switch', 'switch', 'note', 'switch', 'note']);
+  assert.match(a[0].steps[0].text, /^THR LEVER 1/); assert.equal(a[0].steps[1].text, 'RUDDER ..... AS RQRD'); assert.match(a[0].steps[2].text, /^ENG MASTER 1 .* OFF$/);
+  assert.match(a[0].steps[3].text, /FIRE P\/B .* PUSH/); assert.match(a[0].steps[4].text, /^AGENT 1/);
+  assert.match(a[0].steps[6].text, /^IF FIRE AFTER 30 S: AGENT 2/); assert.equal(a[0].steps[7].text, 'LAND ASAP');
   assert.equal(nextStep(a[0]), 0);
   // The fly step ticks itself when the lever is at idle.
   sim.controls.thrust = 0; run(sim, 0.1);
   let f = byId(sim, 'fire-0');
-  assert.equal(f.steps[0].done, true); assert.equal(nextStep(f), 1);
+  assert.equal(f.steps[0].done, true); assert.equal(nextStep(f), 2);
   // AGENT 1 before the fire handle: not ready, and runStep does nothing.
-  assert.equal(f.steps[3].ready, false); assert.equal(runStep(sim, f.steps[3]), false);
-  assert.equal(runStep(sim, f.steps[1]), true); assert.equal(sim.state.engines[0].sw, false);
-  f = byId(sim, 'fire-0'); assert.equal(f.steps[1].done, true); assert.equal(nextStep(f), 2);
-  assert.equal(runStep(sim, f.steps[2]), true); assert.equal(sim.state.engines[0].pushed, true);
-  f = byId(sim, 'fire-0'); assert.equal(f.steps[2].done, true); assert.equal(f.steps[3].ready, true);
-  assert.equal(runStep(sim, f.steps[3]), true); assert.equal(sim.state.engines[0].agents, 1);
-  f = byId(sim, 'fire-0'); assert.equal(f.steps[3].done, true);
+  assert.equal(f.steps[4].ready, false); assert.equal(runStep(sim, f.steps[4]), false);
+  assert.equal(runStep(sim, f.steps[2]), true); assert.equal(sim.state.engines[0].sw, false);
+  f = byId(sim, 'fire-0'); assert.equal(f.steps[2].done, true); assert.equal(nextStep(f), 3);
+  assert.equal(runStep(sim, f.steps[3]), true); assert.equal(sim.state.engines[0].pushed, true);
+  f = byId(sim, 'fire-0'); assert.equal(f.steps[3].done, true); assert.equal(f.steps[4].ready, true);
+  assert.equal(runStep(sim, f.steps[4]), true); assert.equal(sim.state.engines[0].agents, 1);
+  f = byId(sim, 'fire-0'); assert.equal(f.steps[4].done, true);
   // One bottle is enough for this seed: out 10 s later (DEAD_ENGINE.fireOutS); the warning goes and, in flight, the
   // engine shut down is ENG 1 SHUT DOWN's caution.
   run(sim, 11);
@@ -74,20 +75,20 @@ test('the 30 s rule: agent 2 offered only 30 s after agent 1 and while the fire 
   sim.controls.thrust = 0;
   fail(sim, 'eng-fire', 1, SEED.none);
   run(sim, 0.2);
-  for (const k of [1, 2, 3]) runStep(sim, byId(sim, 'fire-1').steps[k]);
+  for (const k of [2, 3, 4]) runStep(sim, byId(sim, 'fire-1').steps[k]);
   assert.equal(sim.state.engines[1].agents, 1);
   run(sim, 10);
   let f = byId(sim, 'fire-1');
-  assert.equal(f.steps[5].ready, false); assert.match(f.steps[5].info, /^IN 2\d S$/);
-  assert.equal(runStep(sim, f.steps[5]), false); assert.equal(sim.state.engines[1].agents, 1);
+  assert.equal(f.steps[6].ready, false); assert.match(f.steps[6].info, /^IN 2\d S$/);
+  assert.equal(runStep(sim, f.steps[6]), false); assert.equal(sim.state.engines[1].agents, 1);
   run(sim, 20.5);
   f = byId(sim, 'fire-1');
-  assert.equal(f.steps[5].ready, true);
-  assert.equal(runStep(sim, f.steps[5]), true); assert.equal(sim.state.engines[1].agents, 2);
+  assert.equal(f.steps[6].ready, true);
+  assert.equal(runStep(sim, f.steps[6]), true); assert.equal(sim.state.engines[1].agents, 2);
   // Neither bottle puts this one out: a fire not put out stays a warning.
   run(sim, 30);
   f = byId(sim, 'fire-1');
-  assert.ok(f, 'still burning'); assert.equal(f.level, 'warning'); assert.equal(f.steps[5].done, true);
+  assert.ok(f, 'still burning'); assert.equal(f.level, 'warning'); assert.equal(f.steps[6].done, true);
   assert.equal(nextStep(f), -1);
   // And it clears with its repair.
   assert.equal(sim.repair('all'), true);
@@ -99,10 +100,10 @@ test('a fire the second bottle puts out', () => {
   sim.controls.thrust = 0;
   fail(sim, 'eng-fire', 0, SEED.two);
   run(sim, 0.2);
-  for (const k of [1, 2, 3]) runStep(sim, byId(sim, 'fire-0').steps[k]);
+  for (const k of [2, 3, 4]) runStep(sim, byId(sim, 'fire-0').steps[k]);
   run(sim, 30.5);
   assert.ok(byId(sim, 'fire-0'));
-  runStep(sim, byId(sim, 'fire-0').steps[5]);
+  runStep(sim, byId(sim, 'fire-0').steps[6]);
   run(sim, 11);
   assert.equal(byId(sim, 'fire-0'), undefined);
   assert.equal(byId(sim, 'eng-0').title, 'ENG 1 SHUT DOWN');
@@ -125,20 +126,21 @@ test('A321 flameout: ENG 2 FAIL, a caution with the single chime; the relight by
   run(sim, 0.5);
   let a = byId(sim, 'eng-1');
   assert.equal(a.level, 'caution'); assert.equal(a.aural, 'sc'); assert.equal(a.title, 'ENG 2 FAIL');
-  assert.deepEqual(a.steps.map((s) => s.text.split(' .....')[0]), ['THR LEVER 2', 'ENG MASTER 2', 'RELIGHT: ENG MASTER 2', 'IF NO RELIGHT: ENG MASTER 2', 'LAND ASAP']);
+  // v0.8.1 (part 7): the rudder's note after the lever's line; the indices below one on.
+  assert.deepEqual(a.steps.map((s) => s.text.split(' .....')[0]), ['THR LEVER 2', 'RUDDER', 'ENG MASTER 2', 'RELIGHT: ENG MASTER 2', 'IF NO RELIGHT: ENG MASTER 2', 'LAND ASAP']);
   assert.equal(nextStep(a), 0);
   sim.controls.thrust = 0; run(sim, 0.1);
-  a = byId(sim, 'eng-1'); assert.equal(nextStep(a), 1);
+  a = byId(sim, 'eng-1'); assert.equal(nextStep(a), 2);
   // The relight with the switch still on (the flameout): not done; off first.
-  assert.equal(a.steps[2].done, false);
-  assert.equal(runStep(sim, a.steps[1]), true); assert.equal(sim.state.engines[1].sw, false);
-  a = byId(sim, 'eng-1'); assert.equal(a.steps[1].done, true); assert.equal(nextStep(a), 2);
-  assert.equal(runStep(sim, a.steps[2]), true); assert.equal(sim.state.engines[1].sw, true);
+  assert.equal(a.steps[3].done, false);
+  assert.equal(runStep(sim, a.steps[2]), true); assert.equal(sim.state.engines[1].sw, false);
+  a = byId(sim, 'eng-1'); assert.equal(a.steps[2].done, true); assert.equal(nextStep(a), 3);
+  assert.equal(runStep(sim, a.steps[3]), true); assert.equal(sim.state.engines[1].sw, true);
   run(sim, 2);
   a = byId(sim, 'eng-1');
   assert.equal(a.title, 'ENG 2 FAIL', 'the failure stays named while it starts');
-  assert.equal(a.steps[1].done, true); assert.equal(a.steps[2].done, true);
-  assert.match(a.steps[2].info, /^STARTING \d+ %$/);
+  assert.equal(a.steps[2].done, true); assert.equal(a.steps[3].done, true);
+  assert.match(a.steps[3].info, /^STARTING \d+ %$/);
   run(sim, 60);
   assert.equal(sim.state.engines[1].lit, true);
   assert.equal(byId(sim, 'eng-1'), undefined, 'relit: the caution clears');
@@ -149,11 +151,11 @@ test('a relight outside the envelope says why', () => {
   sim.reset({ x: 0, y: 0, hdg: 0, onGround: false, z: 35000 * FT, iasMs: 250 * KT, flapLever: 0, gearDown: false, fuelKg: 9000, payloadKg: 12000 });
   fail(sim, 'eng-flameout', 0);
   run(sim, 0.3);
-  runStep(sim, byId(sim, 'eng-0').steps[1]);
   runStep(sim, byId(sim, 'eng-0').steps[2]);
+  runStep(sim, byId(sim, 'eng-0').steps[3]);
   run(sim, 0.3);
   const a = byId(sim, 'eng-0');
-  assert.equal(a.steps[2].info, 'ABOVE THE START ENVELOPE: DESCEND');
+  assert.equal(a.steps[3].info, 'ABOVE THE START ENVELOPE: DESCEND');
 });
 
 test('A321 seizure: its own list (no relight) and it clears with its repair', () => {
@@ -218,10 +220,11 @@ test('Boeing 787: FIRE ENG L with the fire bell; ENG FAIL R with the beeper; ENG
   run(sim, 0.5);
   const a = alertsOf(sim);
   assert.deepEqual(a.map((x) => [x.title, x.level, x.aural]), [['FIRE ENG L', 'warning', 'bell'], ['ENG FAIL R', 'caution', 'beeper']]);
-  assert.match(a[0].steps[1].text, /^FUEL CONTROL L .* CUTOFF$/); assert.match(a[0].steps[2].text, /PULL$/);
-  assert.match(a[0].steps[3].text, /ROTATE/); assert.match(a[0].steps.at(-1).text, /NEAREST SUITABLE AIRPORT/);
-  assert.match(a[1].steps[2].text, /^RELIGHT: FUEL CONTROL R .* RUN$/);
-  for (const k of [1, 2, 3]) assert.equal(runStep(sim, byId(sim, 'fire-0').steps[k]), true);
+  assert.equal(a[0].steps[1].text, 'RUDDER ..... AS NEEDED');   // v0.8.1 (part 7): the indices below one on
+  assert.match(a[0].steps[2].text, /^FUEL CONTROL L .* CUTOFF$/); assert.match(a[0].steps[3].text, /PULL$/);
+  assert.match(a[0].steps[4].text, /ROTATE/); assert.match(a[0].steps.at(-1).text, /NEAREST SUITABLE AIRPORT/);
+  assert.match(a[1].steps[3].text, /^RELIGHT: FUEL CONTROL R .* RUN$/);
+  for (const k of [2, 3, 4]) assert.equal(runStep(sim, byId(sim, 'fire-0').steps[k]), true);
   run(sim, 11);
   assert.equal(byId(sim, 'eng-0').title, 'ENG SHUTDOWN L');
   assert.equal(engineName(0, 2, 'boeing'), 'L'); assert.equal(engineName(1, 2, 'airbus'), '2');
@@ -235,7 +238,7 @@ test('a four-engine design numbers its engines 1 to 4, and its steps act on that
   run(sim, 0.5);
   const a = alertsOf(sim);
   assert.deepEqual(a.map((x) => x.title), ['FIRE ENG 3', 'ENG FAIL 4']);
-  runStep(sim, a[0].steps[1]);
+  runStep(sim, a[0].steps[2]);
   assert.deepEqual(sim.state.engines.map((e) => e.sw), [true, true, false, true]);
 });
 
@@ -324,18 +327,18 @@ test('the fire\'s checklist done with the lever never touched: the lever step ti
   let f = byId(sim, 'fire-0');
   assert.equal(f.steps[0].done, false);
   // Every switch step is clickable on its own precondition, whatever is ticked above it: the fire handle first.
-  assert.equal(runStep(sim, f.steps[2]), true);
+  assert.equal(runStep(sim, f.steps[3]), true);
   f = byId(sim, 'fire-0');
   assert.equal(f.steps[0].done, true, 'the handle out: the lever no longer matters');
-  assert.equal(runStep(sim, f.steps[1]), true);
-  assert.equal(runStep(sim, byId(sim, 'fire-0').steps[3]), true);
+  assert.equal(runStep(sim, f.steps[2]), true);
+  assert.equal(runStep(sim, byId(sim, 'fire-0').steps[4]), true);
   assert.equal(sim.controls.thrust, 0.7);
   run(sim, 11);
   assert.equal(byId(sim, 'fire-0'), undefined);
   // And with only the switch off (no handle), the lever step is ticked too.
   const b = cruise('b787-9'); b.controls.thrust = 0.7;
   fail(b, 'eng-fire', 1, SEED.none); run(b, 0.3);
-  runStep(b, byId(b, 'fire-1').steps[1]);
+  runStep(b, byId(b, 'fire-1').steps[2]);
   assert.equal(byId(b, 'fire-1').steps[0].done, true);
 });
 

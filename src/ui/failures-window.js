@@ -218,7 +218,7 @@ export function createFailuresWindow(root, { get, onapply } = {}) {
         </div>
       </div>
       <div class="fslw-msg" data-o="msg" aria-live="polite"></div>
-      <div class="fssw-row fslw-act"><button class="fssw-b fslw-apply" data-a="arm">Arm</button></div>
+      <div class="fssw-row fslw-act"><span class="fsfw-keys" aria-hidden="true"><span class="fssw-key">Enter</span> Arm · <span class="fssw-key">\\</span><span class="fssw-key">Esc</span> Close</span><button class="fssw-b fslw-apply" data-a="arm">Arm</button></div>
     </div>
     <div class="fssw-foot"><span class="fssw-key">Enter</span> Arm · <span class="fssw-key">\\</span><span class="fssw-key">Esc</span> Close</div>`;
   root.appendChild(el);

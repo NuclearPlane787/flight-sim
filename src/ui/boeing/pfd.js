@@ -14,6 +14,17 @@ import { shownAltFt, shownGroundFt, baroLabel, baroInchesText, metricAlt } from 
 const TAPE = 'rgba(70,76,82,0.92)';
 const SKY = '#1b6fc0', GROUND = '#7a4a24';
 const BLACK = '#000';
+// v0.8.1: the degraded modes' mark on the PFD (?pfdmark81=0, or FS_PFDMARK81=0 in node, turns it off), as map.js's.
+function lookSwitch(q, env) {
+  try {
+    const s = (typeof location !== 'undefined' && location && location.search) || '';
+    const m = new RegExp(`[?&]${q}=([01])\\b`).exec(s);
+    if (m) return m[1] === '1';
+  } catch (e) { /* no location */ }
+  try { if (typeof process !== 'undefined' && process.env && process.env[env] === '0') return false; } catch (e) { /* no process */ }
+  return true;
+}
+const MODE_MARK = lookSwitch('pfdmark81', 'FS_PFDMARK81');
 
 export function createBoeingPfd(cv) {
   const { ctx } = cv;
@@ -522,6 +533,12 @@ export function createBoeingPfd(cv) {
         ctx.strokeStyle = C.green; ctx.lineWidth = Math.max(1, s * 0.003);
         ctx.strokeRect(cx - tw / 2, y - 0.02 * s, tw, 0.04 * s);
       }
+    } else if (MODE_MARK && (st.law === 'secondary' || st.law === 'direct')) {
+      // v0.8.1 [EST: wording and place]: the degraded mode in amber where the autopilot's status would be (blank
+      // in these modes since v0.8.0), matching the EICAS's FLIGHT CONTROL MODE. Nothing drawn in the normal mode.
+      const t = st.law === 'direct' ? 'DIRECT MODE' : 'SECONDARY MODE';
+      ctx.fillStyle = C.amber; fit(t, s * 0.036, 0.44 * s, true);
+      ctx.fillText(t, cx, y);
     }
   }
 
